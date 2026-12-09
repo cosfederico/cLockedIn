@@ -3,8 +3,8 @@
 Windows desktop app to track working hours, extra hours and absences, and to generate the monthly
 timesheet documents ("Fogli Ore": Pure, Real, Detail) and hours reports.
 
-The full design is in [FogliOre_App_Plan.md](FogliOre_App_Plan.md). It covers the domain rules,
-data model, documents, UI, importers and the milestones listed below.
+The app is general-purpose: names, schedules, office, holidays, file names and document formatting are
+all settings. No personal data is shipped or stored in this repository.
 
 ## Status
 
@@ -48,7 +48,7 @@ python -m venv .venv
 - absence labels written in merged cells or directly in a time cell (`Malattia`).
 
 It reports, without failing, a TOT that differs from the sum of the rows, malformed dates
-(e.g. `20/03/20263`), gaps in the date sequence and unreadable cells. An unknown column header raises an
+(e.g. an extra digit in the year), gaps in the date sequence and unreadable cells. An unknown column header raises an
 error (mapping unknown layouts is stage 10).
 
 Check files from the command line:
@@ -67,7 +67,7 @@ Check files from the command line:
 | `clockedin/docs/report.py` | `Mese \| Contratto \| Lavorate \| Permessi \| Extra \| Netto` per month + total; the current month counts up to yesterday; Markdown output |
 | `clockedin/importers/legacy_import.py` | Reader rows → `day`/`segment` rows in two steps (`prepare` for a preview, `save`). Generic rules, nothing about specific files |
 
-Legacy import rules (plan §9.4bis). Doubtful rows are imported and **flagged**, never asked about up front:
+Legacy import rules. Doubtful rows are imported and **flagged**, never asked about up front:
 
 | Case | Result | Flag |
 |---|---|---|
@@ -98,16 +98,21 @@ pieces (+), schedule gaps such as a late arrival (−) and permessi (+), so they
 The default **employer** variant has no source/evidence columns and hides private notes; the **internal**
 variant (`_Dettaglio_interno`, "uso interno") shows everything.
 
-The generated August 2026 Pure and Real documents match `examples/` cell by cell (text, merges, TOT),
-including fonts, title, margins and column proportions when the page is set to Letter.
+Given a reference Pure/Real pair of an existing month, the regenerated documents match it cell by cell
+(text, merges, TOT), including fonts, title, margins and column proportions (see Tests).
 
 ## Tests
 
-- `examples/` holds the first user's reference August 2026 Pure and Real documents. It is **local only**
-  (git-ignored, never committed); set `CLOCKEDIN_EXAMPLES_DIR` to use another folder. Tests that need it are
-  skipped when it is missing.
-- Tests on the private 2026 history read files under `CLOCKEDIN_HISTORY_DIR`
-  (no default) and are skipped when it is not there.
-  This data is a test fixture only and is never bundled with the app. The smoke test imports it and
-  checks that every difference from the manual-analysis report is explained by a flagged day.
-- `tests/test_no_personal_data.py` fails if a personal seed value appears in the app code.
+The committed tests use synthetic data only and run anywhere. Optional private fixtures add checks on real
+documents; they are never committed:
+
+- `tests/local_fixtures.json` (git-ignored):
+  `{"examples_dir": "...", "history_dir": "...", "personal_values": ["..."]}`, or the environment variables
+  `CLOCKEDIN_EXAMPLES_DIR` / `CLOCKEDIN_HISTORY_DIR`.
+  - `examples_dir` (default `examples/`): a reference pair `<name>.docx` + `<name>_Reale.docx` of one month;
+    the generated documents must match it.
+  - `history_dir`: existing monthly timesheets; each must parse and match its TOT row.
+  - `personal_values`: strings that must never appear in the code, tests or README.
+- `tests/local/` (git-ignored): private tests on your own documents.
+
+Tests that need a missing fixture are skipped.

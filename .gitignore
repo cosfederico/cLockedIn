@@ -12,3 +12,9 @@ dist/
 examples/
 # Word lock files
 ~$*
+# private: design notes with personal data, agent notes, personal test fixtures
+FogliOre_App_Plan.md
+CLAUDE.md
+AGENTS.md
+tests/local/
+tests/local_fixtures.json
