@@ -404,6 +404,10 @@ class SettingsDialog(QDialog):
         form.addRow(self.tr('Time format (app and documents)'), self.time_format)
         form.addRow(self.tr('Page size'), self.page)
         form.addRow(self.tr('Public holidays (country)'), self.country)
+        self.office = QLineEdit(', '.join(str(get_setting(conn, k)) for k in ('office.lat', 'office.lon'))
+                                if get_setting(conn, 'office.lat') is not None else '')
+        self.office.setPlaceholderText(self.tr('latitude, longitude — e.g. 45.4642, 9.1900'))
+        form.addRow(self.tr('Office position'), self.office)
         self.checks = {}
         for key, label in (('autostart', 'Start with Windows (in the tray)'),
                            ('reminders.enabled', 'Remind me to record arrival and departure'),
@@ -437,6 +441,15 @@ class SettingsDialog(QDialog):
         if country and country not in holidays.list_supported_countries():
             QMessageBox.warning(self, self.windowTitle(), self.tr('Unknown country code: ') + country)
             return
+        office = (None, None)
+        if self.office.text().strip():
+            try:
+                office = tuple(float(x) for x in self.office.text().replace(';', ',').split(','))
+                if len(office) != 2 or not (-90 <= office[0] <= 90 and -180 <= office[1] <= 180):
+                    raise ValueError
+            except ValueError:
+                QMessageBox.warning(self, self.windowTitle(), self.tr('Office position: write latitude, longitude'))
+                return
         soffice = self.soffice.text().strip() or None
         if soffice and not find_soffice(soffice):
             QMessageBox.warning(self, self.windowTitle(), self.tr('LibreOffice not found at that path.'))
@@ -446,6 +459,7 @@ class SettingsDialog(QDialog):
                            ('doc.format.page_size', self.page.currentText()), ('holidays.country', country),
                            ('display.date_format', self.date_format.currentData()),
                            ('display.time_format', self.time_format.currentData()),
+                           ('office.lat', office[0]), ('office.lon', office[1]),
                            *((k, box.isChecked()) for k, box in self.checks.items())):
             set_setting(self.conn, key, value)
         super().accept()

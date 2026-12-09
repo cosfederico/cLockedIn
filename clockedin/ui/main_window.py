@@ -1,5 +1,6 @@
 """Main window: month navigation, day table with inline editing, day panel, totals, menus (plan §7.1)."""
 import datetime as dt
+from pathlib import Path
 
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QAction, QKeySequence
@@ -10,11 +11,14 @@ from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QHBoxL
 from clockedin import day_edit as de
 from clockedin import db
 from clockedin.db import today
+from clockedin.db import get_setting, set_setting
+from clockedin.importers import common
 from clockedin.ui.day_panel import DayPanel
+from clockedin.ui.review import EvidenceImportDialog, ReviewDialog
 from clockedin.ui.dialogs import (AbsenceDialog, AutofillDialog, ExportDialog, ImportDialog, LunchDialog,
                                   ReportDialog, SegmentDialog, SettingsDialog)
 from clockedin.ui.month_model import PLACE_COL, PLACES, SLOT_COLS, MonthModel, tr
-from clockedin.ui.widgets import TimeEdit
+from clockedin.ui.widgets import TimeEdit, fit_columns
 
 MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October',
           'November', 'December']
@@ -99,15 +103,22 @@ class MainWindow(QMainWindow):
         today_btn.clicked.connect(self.go_today)
         nav.addWidget(today_btn)
         nav.addStretch()
-        for text, tip, slot in (
-                (self.tr('Import timesheets…'), self.tr('Import existing monthly timesheets (.docx)'),
-                 self.import_legacy),
-                (self.tr('Autofill…'), self.tr('Fill working days without times with the contract schedule'),
-                 self.autofill)):
-            b = QPushButton(text)
-            b.setToolTip(tip)
-            b.clicked.connect(slot)
-            nav.addWidget(b)
+        self.review_btn = QPushButton()
+        self.review_btn.setToolTip(self.tr('Extra time found by imports: accept or reject it'))
+        self.review_btn.clicked.connect(self.review)
+        nav.addWidget(self.review_btn)
+        import_btn = QPushButton(self.tr('Import'))
+        import_menu = QMenu(import_btn)
+        for text, slot in ((self.tr('Timesheets (.docx)…'), self.import_legacy),
+                           (self.tr('Phone calls (CSV)…'), lambda: self.import_evidence('calls')),
+                           (self.tr('Google Timeline (JSON)…'), lambda: self.import_evidence('timeline'))):
+            import_menu.addAction(text, slot)
+        import_btn.setMenu(import_menu)
+        nav.addWidget(import_btn)
+        b = QPushButton(self.tr('Autofill…'))
+        b.setToolTip(self.tr('Fill working days without times with the contract schedule'))
+        b.clicked.connect(self.autofill)
+        nav.addWidget(b)
         self.totals = QLabel()
 
         self.splitter = splitter = QSplitter()
@@ -190,9 +201,7 @@ class MainWindow(QMainWindow):
         self.model.load(year, month)
         self.month_label.setText(f'<b>{self.tr(MONTHS[month - 1])} {year}</b>')
         self.apply_spans()
-        self.view.resizeColumnsToContents()
-        for c in range(self.model.columnCount()):  # some styles under-measure: leave room so nothing is elided
-            self.view.setColumnWidth(c, self.view.columnWidth(c) + 14)
+        fit_columns(self.view)
         if select and select.month == month and select.year == year:
             self.view.selectRow(select.day - 1)
         self.refresh_side()
@@ -219,6 +228,9 @@ class MainWindow(QMainWindow):
     def refresh_side(self):
         self.apply_spans()  # after a model reset the span layout may change
         self.totals.setText(self.model.summary())
+        n = len(common.proposed(self.conn))
+        self.review_btn.setText(self.tr('Review proposals ({n})').format(n=n))
+        self.review_btn.setVisible(bool(n))
         d = self.current_date()
         if d:
             row = self.model.rows[d.day - 1]
@@ -274,6 +286,29 @@ class MainWindow(QMainWindow):
         paths, _ = QFileDialog.getOpenFileNames(self, self.tr('Import timesheets'), '', 'Word (*.docx)')
         if paths:
             self._after(ImportDialog(self.conn, self.model.schedule, self.model.calendar, paths, parent=self).exec())
+
+    def import_evidence(self, kind: str):
+        filters = {'calls': 'CSV (*.csv)', 'timeline': 'JSON (*.json)'}
+        folder = get_setting(self.conn, 'import.last_dir') or ''
+        path, _ = QFileDialog.getOpenFileName(self, self.tr('Import'), folder, filters[kind])
+        if not path:
+            return
+        set_setting(self.conn, 'import.last_dir', str(Path(path).parent))
+        try:
+            d = EvidenceImportDialog(self.conn, kind, path, self.model.schedule, self.model.calendar, parent=self)
+        except (ValueError, OSError) as e:
+            QMessageBox.warning(self, self.tr('Import'), str(e))
+            return
+        if d.exec():
+            self._after(True)
+            if d.saved:
+                self.review()
+            else:
+                QMessageBox.information(self, self.tr('Import'), self.tr('Nothing new to review.'))
+
+    def review(self):
+        ReviewDialog(self.conn, self.model.schedule, self.model.calendar, parent=self).exec()
+        self._after(True)
 
     def autofill(self):
         self._after(AutofillDialog(self.conn, self.model.schedule, self.model.calendar, self.model.year,

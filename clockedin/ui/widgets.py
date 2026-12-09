@@ -146,3 +146,10 @@ class DateField(QWidget):
     def value(self) -> dt.date:
         q = self.edit.date()
         return dt.date(q.year(), q.month(), q.day())
+
+
+def fit_columns(view, padding: int = 14) -> None:
+    """Size columns to their contents plus room: some styles under-measure and would elide the text."""
+    view.resizeColumnsToContents()
+    for c in range(view.model().columnCount()):
+        view.setColumnWidth(c, view.columnWidth(c) + padding)

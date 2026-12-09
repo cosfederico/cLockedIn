@@ -15,7 +15,7 @@ all settings. No personal data is shipped or stored in this repository.
 | 2 | Document generation (Contract / Real / Detail, DOCX + PDF) | Done |
 | 3 | Main UI | Done |
 | 4 | Background: tray, autostart, prompts, autofill | Done |
-| 5 | Importers: calls CSV, Google Timeline | – |
+| 5 | Importers: calls CSV, Google Timeline | Done |
 | 6 | Agent: chat analysis | – |
 | 7 | Geolocation | – |
 | 8 | Calendar view | – |
@@ -139,6 +139,23 @@ Not in this stage: calendar view (stage 8), the schedule template editor and fir
 | `clockedin/app.py` | One running app per database: a second launch brings the first to the front |
 
 All of it is controlled from *File → Settings* (start with Windows, reminders, autofill, review).
+
+## Stage 5: evidence importers
+
+*Import → Phone calls (CSV)* and *Import → Google Timeline (JSON)* read the file, let you choose the period
+(default: this year), and save what they find as **proposals**. *Review proposals (n)* next to the month lists them:
+nothing counts until accepted; rejected ones are kept so a re-import never proposes them again. Time already
+recorded that day is never proposed twice. Imported notes are private by default (left out of the employer
+document).
+
+| Module | What |
+|---|---|
+| `clockedin/importers/calls.py` | Android call log: answered calls only; calls less than 60 s apart are one block; on working days only the time outside the expected schedule counts (lunch included), and a piece cut at a schedule boundary must last 60 s (a call ending at 18:00:50 adds nothing; one starting in the 18:00 minute extends the afternoon); on non-working days the whole call counts; minutes truncated |
+| `clockedin/importers/timeline.py` | Google Timeline (on-device export): visits within 200 m of the office (*Settings → Office position*). Working day: the last office departure counts from the schedule end if at least 10 min after it. Non-working day: office visits count entirely. Optionally fills Place (office / remote) where empty |
+| `clockedin/importers/common.py` | Source files copied into `Archivio/Fonti/<kind>/` once (SHA-256), import runs with proposal / accepted / rejected counts, proposals minus recorded time, review actions |
+| `clockedin/ui/review.py` | Import dialog (period, place option) and the review screen (check, accept, reject, edit) |
+
+All thresholds are settings (`import.calls.*`, `import.timeline.*`, `office.*`).
 
 ## Tests
 

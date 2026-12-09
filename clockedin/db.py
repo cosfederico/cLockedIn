@@ -112,6 +112,17 @@ MIGRATIONS = [
     CREATE TABLE event_log (ts TEXT NOT NULL, kind TEXT NOT NULL, payload TEXT);
     CREATE INDEX event_log_ts ON event_log(ts);
     """,
+    """
+    -- imported raw files (copied into the archive, deduplicated by hash) and import runs: plan §9bis.2
+    CREATE TABLE source_file (
+      id INTEGER PRIMARY KEY, kind TEXT NOT NULL,  -- calls | timeline | whatsapp | teams | legacy_docx | other
+      label TEXT, path TEXT NOT NULL, original_path TEXT, sha256 TEXT NOT NULL UNIQUE,
+      date_from TEXT, date_to TEXT, imported_at TEXT NOT NULL DEFAULT (datetime('now')), note TEXT);
+    CREATE TABLE import_run (
+      id INTEGER PRIMARY KEY, source_file_id INTEGER REFERENCES source_file(id), kind TEXT NOT NULL,
+      provider TEXT, started_at TEXT NOT NULL DEFAULT (datetime('now')), params TEXT,
+      proposals INTEGER NOT NULL DEFAULT 0, accepted INTEGER NOT NULL DEFAULT 0, rejected INTEGER NOT NULL DEFAULT 0);
+    """,
 ]
 
 DEFAULT_SETTINGS = {
@@ -157,6 +168,16 @@ DEFAULT_SETTINGS = {
     'autofill.enabled': False,  # arrival = first launch, departure = exit/shutdown, marked to review
     'autofill.review': True,  # review autofilled entries at the next launch
     'background.ignored_missing': [],  # days the user chose to leave empty
+    # office and importers (plan §2.3); the office is empty until the user sets it
+    'office.label': '',
+    'office.lat': None,
+    'office.lon': None,
+    'office.timeline_radius_m': 200,  # a Timeline visit this close counts as the office
+    'office.geo_radius_m': 1000,  # live geolocation (stage 7)
+    'import.calls.merge_gap_s': 60,  # calls closer than this are one block
+    'import.calls.min_piece_s': 60,  # a piece cut at a schedule boundary must last this long (18:00:50 -> nothing)
+    'import.timeline.min_after_end_min': 10,  # office departure counts only from this long after the schedule end
+    'import.last_dir': None,
     'export.last_dir': None,  # folder chosen in the last export save dialog
     'archive.root': None,  # None = Documents\cLockedIn\Archivio
     'pdf.soffice_path': None,  # None = auto-detect LibreOffice
