@@ -1,0 +1,88 @@
+import datetime as dt
+import hashlib
+import json
+
+import pytest
+
+from clockedin import db
+from clockedin.archive import store
+from clockedin.docs.pdf import PdfUnavailable, find_soffice
+from test_build_docx import NOW, new_db
+
+
+@pytest.fixture
+def conn(tmp_path):
+    c = new_db(**{'archive.root': str(tmp_path / 'Archivio')})
+    db.add_segment(c, dt.date(2026, 7, 1), '09:00', '13:00', 'office', 'manual', now=NOW)
+    return c
+
+
+def docs(conn):
+    return [dict(r) for r in conn.execute('SELECT * FROM document ORDER BY id')]
+
+
+def test_export_registers_and_versions(conn, tmp_path):
+    first = store.export(conn, 'reale', 2026, 7, now=NOW)
+    assert first == tmp_path / 'Archivio' / '2026' / 'Documenti' / 'Reale' / 'ORARIO_ROSSI_Luglio_26_Reale.docx'
+    v1 = first.read_bytes()
+    db.add_segment(conn, dt.date(2026, 7, 1), '14:00', '18:00', 'office', 'manual', now=NOW)
+    second = store.export(conn, 'reale', 2026, 7, now=NOW)
+    assert second == first
+    rows = docs(conn)
+    assert [(r['version'], r['status']) for r in rows] == [(1, 'superato'), (2, 'bozza')]
+    old = tmp_path / 'Archivio' / '2026' / 'Documenti' / 'Storico' / 'ORARIO_ROSSI_Luglio_26_Reale_v1.docx'
+    assert rows[0]['path'] == str(old) and old.read_bytes() == v1
+    assert rows[1]['sha256'] == hashlib.sha256(second.read_bytes()).hexdigest()
+    snap = json.loads(rows[1]['data_snapshot'])
+    assert len(snap['segments']) == 2 and snap['totals']['lavorate'] == 480
+    assert json.loads(rows[1]['settings_snapshot'])['user.surname'] == 'ROSSI'
+
+
+def test_unregistered_file_is_never_overwritten(conn, tmp_path):
+    target = tmp_path / 'Archivio' / '2026' / 'Documenti' / 'Puro' / 'ORARIO_ROSSI_Luglio_26.docx'
+    target.parent.mkdir(parents=True)
+    target.write_bytes(b'user file')
+    store.export(conn, 'puro', 2026, 7, now=NOW)
+    kept = tmp_path / 'Archivio' / '2026' / 'Documenti' / 'Storico' / 'ORARIO_ROSSI_Luglio_26_v0.docx'
+    assert kept.read_bytes() == b'user file'
+
+
+def test_failure_leaves_archive_and_db_unchanged(conn, monkeypatch):
+    path = store.export(conn, 'puro', 2026, 7, now=NOW)
+    before, rows_before = path.read_bytes(), docs(conn)
+
+    def boom(*a, **k):
+        raise OSError('disk full')
+
+    monkeypatch.setattr(store, '_register', boom)
+    with pytest.raises(OSError):
+        store.export(conn, 'puro', 2026, 7, now=NOW)
+    assert path.read_bytes() == before
+    assert docs(conn) == rows_before
+    storico = path.parent.parent / 'Storico'
+    assert not storico.exists() or not any(storico.iterdir())
+    assert [p.name for p in path.parent.iterdir()] == [path.name]  # no temp leftovers
+
+
+def test_pdf_without_libreoffice_changes_nothing(conn, tmp_path):
+    db.set_setting(conn, 'pdf.soffice_path', str(tmp_path / 'missing' / 'soffice.exe'))
+    with pytest.raises(PdfUnavailable, match='LibreOffice'):
+        store.export(conn, 'reale', 2026, 7, fmt='pdf', now=NOW)
+    assert docs(conn) == []
+
+
+@pytest.mark.skipif(not find_soffice(), reason='LibreOffice not installed')
+def test_pdf_with_libreoffice(conn):
+    path = store.export(conn, 'dettaglio', 2026, 7, fmt='pdf', now=NOW)
+    assert path.suffix == '.pdf' and path.read_bytes().startswith(b'%PDF')
+
+
+def test_detail_variants_and_export_gate(conn):
+    a = store.export(conn, 'dettaglio', 2026, 7, now=NOW)
+    b = store.export(conn, 'dettaglio', 2026, 7, variant='internal', now=NOW)
+    assert a.name == 'ORARIO_ROSSI_Luglio_26_Dettaglio.docx' and b.name == 'ORARIO_ROSSI_Luglio_26_Dettaglio_interno.docx'
+    db.add_segment(conn, dt.date(2026, 7, 2), '20:00', '21:00', 'remote', 'agent:x', status='proposed', now=NOW)
+    issues = store.export_issues(conn, 2026, 7, now=NOW)
+    assert '02/07: 1 da rivedere (proposed)' in issues
+    assert '03/07: giorno lavorativo senza orari' in issues
+    assert not any(i.startswith('01/07') for i in issues)

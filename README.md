@@ -12,7 +12,7 @@ data model, documents, UI, importers and the milestones listed below.
 |---|---|---|
 | 0 | Minimal legacy `.docx` reader | Done |
 | 1 | Core + migration: DB, rules, interval math, legacy import, report | Done |
-| 2 | Document generation (Pure / Real / Detail, DOCX + PDF) | – |
+| 2 | Document generation (Pure / Real / Detail, DOCX + PDF) | Done |
 | 3 | Main UI | – |
 | 4 | Background: tray, autostart, prompts, autofill | – |
 | 5 | Importers: calls CSV, Google Timeline | – |
@@ -26,7 +26,8 @@ data model, documents, UI, importers and the milestones listed below.
 
 ## Setup
 
-Requires Python 3.12+ (developed on 3.14).
+Requires Python 3.12+ (developed on 3.14). PDF export needs [LibreOffice](https://www.libreoffice.org)
+(free, open source); everything else, DOCX export included, works without it. No paid software is used.
 
 ```
 python -m venv .venv
@@ -83,6 +84,22 @@ Legacy import rules (plan §9.4bis). Doubtful rows are imported and **flagged**,
 Saving is a single transaction (`db.transaction`): if anything fails, nothing is written and the DB is
 unchanged. Bad data in a row is flagged and skipped instead of stopping the import. Re-importing replaces
 previously imported segments of those days; manual entries stay. Schema migrations are atomic too.
+
+## Stage 2: documents
+
+| Module | What |
+|---|---|
+| `clockedin/docs/build_docx.py` | Pure, Real and Detail documents built from the DB only. Work is placed in MATTINO / POMERIGGIO / SERA from the day's schedule (no lunch → `13:00 \| 13:00`, extra right after the afternoon extends POMERIGGIO, 1/2/3+ interval encoding in SERA). Absences span the row and consecutive weekdays merge vertically; future days stay empty in the Real doc. All formatting comes from `doc.format.*` settings (A4 by default; column widths are proportions scaled to the page) |
+| `clockedin/docs/pdf.py` | DOCX → PDF with LibreOffice (`soffice --headless`, private profile). Clear error and nothing written when LibreOffice is missing |
+| `clockedin/archive/store.py` | Export into `Archivio/<year>/Documenti/<Puro\|Reale\|Dettaglio>/`, named from `doc.filename_pattern`. A new export never overwrites: the previous file moves to `Storico/` (`_vN`, status `superato`). Each file is registered in `document` with its SHA-256, version, the month's data snapshot and the settings used. File moves and DB registration succeed together or not at all. `export_issues()` lists what to warn about before exporting |
+
+Detail document: one section per day with out-of-schedule work or non-zero extra. Rows are the out-of-schedule
+pieces (+), schedule gaps such as a late arrival (−) and permessi (+), so they always add up to the day's extra.
+The default **employer** variant has no source/evidence columns and hides private notes; the **internal**
+variant (`_Dettaglio_interno`, "uso interno") shows everything.
+
+The generated August 2026 Pure and Real documents match `examples/` cell by cell (text, merges, TOT),
+including fonts, title, margins and column proportions when the page is set to Letter.
 
 ## Tests
 

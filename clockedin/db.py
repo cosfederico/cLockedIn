@@ -52,6 +52,20 @@ MIGRATIONS = [
       updated_at TEXT);
     CREATE INDEX segment_date ON segment(date);
     """,
+    """
+    CREATE TABLE document (
+      id INTEGER PRIMARY KEY,
+      year INTEGER NOT NULL, month INTEGER,
+      kind TEXT NOT NULL CHECK (kind IN ('puro', 'reale', 'dettaglio', 'report', 'esterno')),
+      variant TEXT,
+      format TEXT NOT NULL CHECK (format IN ('docx', 'pdf', 'md')),
+      path TEXT NOT NULL, sha256 TEXT NOT NULL, version INTEGER NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('bozza', 'definitivo', 'inviato', 'superato')),
+      sent_at TEXT, sent_to TEXT,
+      generated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      data_snapshot TEXT, settings_snapshot TEXT, note TEXT);
+    CREATE INDEX document_month ON document(year, month, kind);
+    """,
 ]
 
 DEFAULT_SETTINGS = {
@@ -59,6 +73,33 @@ DEFAULT_SETTINGS = {
     'holidays.country': 'IT',
     'holidays.custom': [],  # [{"date": "YYYY-MM-DD" or "MM-DD" (yearly), "label": "..."}]
     'schedule.active_template_id': None,
+    'user.first_name': '',
+    'user.surname': '',
+    # placeholders: {SURNAME} {NAME} {Month} {Mmm} {yy} {yyyy} {suffix}
+    'doc.title_pattern': 'ORARIO {SURNAME} {Month}-{yy}',
+    'doc.filename_pattern': 'ORARIO_{SURNAME}_{Month}_{yy}{suffix}',
+    'doc.detail_title_pattern': 'DETTAGLIO ORE EXTRA {SURNAME} {Month}-{yy}',
+    'doc.detail.all_days': False,
+    # document formatting (plan §6.0); column widths are relative weights scaled to the page text width
+    'doc.format.page_size': 'A4',
+    'doc.format.orientation': 'portrait',
+    'doc.format.margins_cm': [1.0, 1.0, 2.54, 2.54],  # left, right, top, bottom
+    'doc.format.title_style': 'Title',
+    'doc.format.title_size_pt': 26,
+    'doc.format.title_color': '#5B9BD5',
+    'doc.format.font_family': '',  # '' = theme font
+    'doc.format.header_size_pt': 12,
+    'doc.format.header_bold': True,
+    'doc.format.cell_size_pt': 10,
+    'doc.format.cell_bold': False,
+    'doc.format.align': ['center', 'center'],  # horizontal, vertical
+    'doc.format.row_height_cm': 0.8,
+    'doc.format.table_style': 'Table Grid',
+    'doc.format.col_weights.pure': [1388] * 7 + [1580],
+    'doc.format.col_weights.real': [1388] + [1084] * 8 + [1234],
+    'doc.format.fixed_layout': True,
+    'archive.root': None,  # None = Documents\cLockedIn\Archivio
+    'pdf.soffice_path': None,  # None = auto-detect LibreOffice
 }
 
 

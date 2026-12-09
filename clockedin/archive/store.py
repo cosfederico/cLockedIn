@@ -1,0 +1,143 @@
+"""Managed archive: versioned export of generated documents, registered in `document` (plan §6.1, §9bis).
+
+A new export never overwrites: the previous file moves to Storico/ (status 'superato'). File moves and the
+DB registration succeed together; on any failure the archive and the DB are left as they were.
+"""
+import datetime as dt
+import hashlib
+import json
+import os
+import re
+import tempfile
+from pathlib import Path
+
+from clockedin.db import get_setting, today, transaction
+from clockedin.docs import build_docx as b
+from clockedin.docs.pdf import find_soffice, to_pdf
+from clockedin.docs.report import month_row
+
+FOLDERS = {'puro': 'Puro', 'reale': 'Reale', 'dettaglio': 'Dettaglio'}
+SUFFIX = {'puro': '', 'reale': '_Reale', 'dettaglio': '_Dettaglio'}
+
+
+def archive_root(conn) -> Path:
+    # shortcut: assumes the Documents folder is ~/Documents; a redirected/localized one needs archive.root
+    return Path(get_setting(conn, 'archive.root') or Path.home() / 'Documents' / 'cLockedIn' / 'Archivio')
+
+
+def _rows(conn, sql: str, args) -> list[dict]:
+    return [dict(r) for r in conn.execute(sql, args)]
+
+
+def month_snapshot(conn, year: int, month: int, now: dt.date) -> dict:
+    """The month's data at generation time: enough to detect stale documents and to restore the data."""
+    first = dt.date(year, month, 1)
+    rng = (first.isoformat(), (first.replace(day=28) + dt.timedelta(days=4)).replace(day=1).isoformat())
+    data = {
+        'days': _rows(conn, 'SELECT * FROM day WHERE date >= ? AND date < ? ORDER BY date', rng),
+        'segments': _rows(conn, 'SELECT date, start, "end", activity, note, note_private, source, status, evidence'
+                                ' FROM segment WHERE date >= ? AND date < ? ORDER BY date, start, id', rng),
+        'overrides': _rows(conn, 'SELECT * FROM day_schedule_override WHERE date >= ? AND date < ? ORDER BY date',
+                           rng),
+    }
+    data['hash'] = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
+    r = month_row(conn, year, month, now=now)
+    data['totals'] = r and {'contratto': r.contratto, 'lavorate': r.lavorate, 'permessi': r.permessi,
+                            'extra': r.extra, 'netto': r.netto}
+    return data
+
+
+def _settings_snapshot(conn) -> dict:
+    snap = {r['key']: json.loads(r['value']) for r in conn.execute(
+        "SELECT * FROM settings WHERE key LIKE 'user.%' OR key LIKE 'doc.%' OR key LIKE 'schedule.%'")}
+    tid = get_setting(conn, 'schedule.active_template_id')
+    snap['schedule_rules'] = _rows(conn, 'SELECT * FROM schedule_rule WHERE template_id = ? ORDER BY id', (tid,))
+    return snap
+
+
+def export_issues(conn, year: int, month: int, now: dt.date | None = None) -> list[str]:
+    """What to warn about before exporting (plan §6.1 export gate): unreviewed entries and days without times."""
+    now = now or today(conn)
+    first = dt.date(year, month, 1)
+    rng = (first.isoformat(), (first.replace(day=28) + dt.timedelta(days=4)).replace(day=1).isoformat())
+    issues = [f'{dt.date.fromisoformat(r["date"]):%d/%m}: {r["n"]} da rivedere ({r["status"]})' for r in conn.execute(
+        "SELECT date, status, count(*) n FROM segment WHERE date >= ? AND date < ? AND status IN "
+        "('proposed', 'autofill_pending') GROUP BY date, status ORDER BY date", rng)]
+    ctx = b.month_context(conn, year, month, now)
+    issues += [f'{v.date:%d/%m}: giorno lavorativo senza orari' for v in ctx.views
+               if v.kind == 'workday' and not v.future and not v.segments and not v.permessi]
+    return issues
+
+
+def _free(path: Path) -> Path:
+    n = 2
+    candidate = path
+    while candidate.exists():
+        candidate = path.with_name(f'{path.stem}_{n}{path.suffix}')
+        n += 1
+    return candidate
+
+
+def _sha256(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def _register(conn, **row) -> int:
+    cols = ', '.join(row)
+    return conn.execute(f'INSERT INTO document ({cols}) VALUES ({", ".join("?" * len(row))})',
+                        tuple(row.values())).lastrowid
+
+
+def export(conn, kind: str, year: int, month: int, fmt: str = 'docx', variant: str = 'employer',
+           now: dt.date | None = None) -> Path:
+    """Generate a month document from the DB into the archive and register it. Returns the file path."""
+    if kind not in FOLDERS or fmt not in ('docx', 'pdf'):
+        raise ValueError(f'cannot export {kind!r} as {fmt!r}')
+    now = now or today(conn)
+    if kind == 'dettaglio':
+        doc = b.build_detail(conn, year, month, variant, now)
+        suffix = SUFFIX[kind] + ('_interno' if variant == 'internal' else '')
+    else:
+        doc = (b.build_pure if kind == 'puro' else b.build_real)(conn, year, month, now)
+        suffix, variant = SUFFIX[kind], None
+    stem = b.render_pattern(conn, get_setting(conn, 'doc.filename_pattern'), year, month, suffix)
+    if not stem or re.search(r'[<>:"/\\|?*]', stem):
+        raise ValueError(f'invalid file name {stem!r}: check doc.filename_pattern')
+    docs = archive_root(conn) / str(year) / 'Documenti'
+    folder, storico = docs / FOLDERS[kind], docs / 'Storico'
+    folder.mkdir(parents=True, exist_ok=True)
+    final = folder / f'{stem}.{fmt}'
+
+    with tempfile.TemporaryDirectory(dir=folder, prefix='.tmp-') as tmp:  # same volume: moves are atomic
+        produced = Path(tmp) / f'{stem}.docx'
+        doc.save(produced)
+        if fmt == 'pdf':
+            produced = to_pdf(produced, Path(tmp), find_soffice(get_setting(conn, 'pdf.soffice_path')))
+        moved = placed = None
+        try:
+            with transaction(conn):
+                old = conn.execute("SELECT id, version FROM document WHERE path = ? AND status != 'superato'",
+                                   (str(final),)).fetchone()
+                version = 1 + (conn.execute(
+                    'SELECT max(version) FROM document WHERE year = ? AND month = ? AND kind = ? AND format = ?'
+                    ' AND coalesce(variant, \'\') = ?', (year, month, kind, fmt, variant or '')).fetchone()[0] or 0)
+                if final.exists():  # never overwrite: the current file goes to Storico
+                    storico.mkdir(parents=True, exist_ok=True)
+                    moved = _free(storico / f'{final.stem}_v{old["version"] if old else 0}{final.suffix}')
+                    os.replace(final, moved)
+                    if old:
+                        conn.execute("UPDATE document SET status = 'superato', path = ? WHERE id = ?",
+                                     (str(moved), old['id']))
+                os.replace(produced, final)
+                placed = final
+                _register(conn, year=year, month=month, kind=kind, variant=variant, format=fmt, path=str(final),
+                          sha256=_sha256(final), version=version, status='bozza',
+                          data_snapshot=json.dumps(month_snapshot(conn, year, month, now)),
+                          settings_snapshot=json.dumps(_settings_snapshot(conn)))
+        except BaseException:
+            if placed:
+                placed.unlink(missing_ok=True)
+            if moved:
+                os.replace(moved, final)
+            raise
+    return final

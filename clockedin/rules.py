@@ -65,6 +65,14 @@ class Schedule:
         """Times the Pure doc prints: only variations/overrides with show on (display only)."""
         return self._resolve(date, ('base', 'contract', 'real'), printed=True)
 
+    def shown_variations(self, date: dt.date) -> list[str]:
+        """Names of the variations with Show on that apply to this date (labels in the Detail doc)."""
+        return [r.name for r in self.rules if not r.is_base and r.show and r.name and r.applies(date)]
+
+    def reference(self) -> Times:
+        """A typical working day (first base rule), used to place work on days without a schedule."""
+        return next((r.intervals for r in self.rules if r.is_base and r.intervals), [])
+
 
 def load_schedule(conn, template_id: int | None = None) -> Schedule:
     tid = template_id or get_setting(conn, 'schedule.active_template_id')
@@ -101,9 +109,9 @@ class Calendar:
 
 def default_kind(date: dt.date, schedule: Schedule, calendar: Calendar) -> str:
     """Kind of a day nobody has marked: holiday, non-scheduled weekday, or workday."""
-    if calendar.holiday(date):
-        return 'festivita'
-    return 'workday' if schedule.contract(date) else 'weekend'
+    if not schedule.contract(date):
+        return 'weekend'  # a holiday on a non-working day stays a plain non-working day
+    return 'festivita' if calendar.holiday(date) else 'workday'
 
 
 def intervals_of(times: Times) -> list[Interval]:
