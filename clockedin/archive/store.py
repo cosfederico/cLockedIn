@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -93,21 +94,28 @@ def _register(conn, **row) -> int:
                         tuple(row.values())).lastrowid
 
 
-def export(conn, kind: str, year: int, month: int, fmt: str = 'docx', variant: str = 'employer',
-           now: dt.date | None = None) -> Path:
-    """Generate a month document from the DB into the archive and register it. Returns the file path."""
-    if kind not in FOLDERS or fmt not in ('docx', 'pdf'):
-        raise ValueError(f'cannot export {kind!r} as {fmt!r}')
-    now = now or today(conn)
-    if kind == 'dettaglio':
-        doc = b.build_detail(conn, year, month, variant, now)
-        suffix = SUFFIX[kind] + ('_interno' if variant == 'internal' else '')
-    else:
-        doc = (b.build_pure if kind == 'puro' else b.build_real)(conn, year, month, now)
-        suffix, variant = SUFFIX[kind], None
+def export_stem(conn, kind: str, year: int, month: int, variant: str = 'employer') -> str:
+    """File name (without extension) of a month document, from doc.filename_pattern."""
+    suffix = SUFFIX[kind] + ('_interno' if kind == 'dettaglio' and variant == 'internal' else '')
     stem = b.render_pattern(conn, get_setting(conn, 'doc.filename_pattern'), year, month, suffix)
     if not stem or re.search(r'[<>:"/\\|?*]', stem):
         raise ValueError(f'invalid file name {stem!r}: check doc.filename_pattern')
+    return stem
+
+
+def export(conn, kind: str, year: int, month: int, fmt: str = 'docx', variant: str = 'employer',
+           now: dt.date | None = None, copy_to: Path | None = None) -> Path:
+    """Generate a month document from the DB into the archive and register it; returns the archive path.
+    copy_to: also save it there (the place the user chose). The archive copy keeps the version history."""
+    if kind not in FOLDERS or fmt not in ('docx', 'pdf'):
+        raise ValueError(f'cannot export {kind!r} as {fmt!r}')
+    now = now or today(conn)
+    stem = export_stem(conn, kind, year, month, variant)
+    if kind == 'dettaglio':
+        doc = b.build_detail(conn, year, month, variant, now)
+    else:
+        doc = (b.build_pure if kind == 'puro' else b.build_real)(conn, year, month, now)
+        variant = None
     docs = archive_root(conn) / str(year) / 'Documenti'
     folder, storico = docs / FOLDERS[kind], docs / 'Storico'
     folder.mkdir(parents=True, exist_ok=True)
@@ -120,6 +128,12 @@ def export(conn, kind: str, year: int, month: int, fmt: str = 'docx', variant: s
             produced = to_pdf(produced, Path(tmp), find_soffice(get_setting(conn, 'pdf.soffice_path')))
         _place(conn, produced, final, storico, year=year, month=month, kind=kind, variant=variant, format=fmt,
                data_snapshot=json.dumps(month_snapshot(conn, year, month, now)))
+    if copy_to and Path(copy_to).resolve() != final.resolve():
+        # the user chose this file in a save dialog (which already confirmed any overwrite)
+        shutil.copy2(final, copy_to)
+        with transaction(conn):
+            conn.execute('UPDATE document SET note = ? WHERE path = ? AND status != \'superato\'',
+                         (f'saved as {copy_to}', str(final)))
     return final
 
 

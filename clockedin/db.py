@@ -120,6 +120,7 @@ DEFAULT_SETTINGS = {
     'doc.format.col_weights.pure': [1388] * 7 + [1580],
     'doc.format.col_weights.real': [1388] + [1084] * 8 + [1234],
     'doc.format.fixed_layout': True,
+    'export.last_dir': None,  # folder chosen in the last export save dialog
     'archive.root': None,  # None = Documents\cLockedIn\Archivio
     'pdf.soffice_path': None,  # None = auto-detect LibreOffice
 }

@@ -88,9 +88,24 @@ def test_panel_confirm_and_export(win, qapp, tmp_path):
     win.panel.confirm()
     win.load(2026, 6)
     assert win.model.rows[8].state == 'missing'  # proposal accepted; the workday itself has no times yet
+    from PySide6.QtWidgets import QFileDialog
+    offered = []
+
+    def save_dialog(parent, title, default, filters):
+        offered.append(default)
+        return str(tmp_path / 'chosen' / 'giugno'), filters  # user typed a name without extension
+
+    (tmp_path / 'chosen').mkdir()
+    monkey = pytest.MonkeyPatch()
+    monkey.setattr(QFileDialog, 'getSaveFileName', save_dialog)
     e = ExportDialog(win.conn, 2026, 6)
     e.accept()
-    assert e.result_path and e.result_path.name == 'ORARIO_ROSSI_Giugno_26.docx' and e.result_path.is_file()
+    monkey.undo()
+    assert offered[0].endswith('ORARIO_ROSSI_Giugno_26.docx')
+    assert e.result_path == tmp_path / 'chosen' / 'giugno.docx' and e.result_path.is_file()
+    archived = tmp_path / 'Archivio' / '2026' / 'Documenti' / 'Puro' / 'ORARIO_ROSSI_Giugno_26.docx'
+    assert archived.read_bytes() == e.result_path.read_bytes()  # history copy in the archive
+    assert db.get_setting(win.conn, 'export.last_dir') == str(tmp_path / 'chosen')
 
 
 def test_import_dialog(win, qapp, tmp_path):

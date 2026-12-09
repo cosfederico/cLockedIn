@@ -298,13 +298,28 @@ class ExportDialog(QDialog):
             if answer != QMessageBox.Yes:
                 return
         kind, variant, _ = self.KINDS[self.kind.currentData()]
+        fmt = self.fmt.currentData()
         try:
-            self.result_path = store.export(self.conn, kind, self.year, self.month, self.fmt.currentData(), variant)
+            stem = store.export_stem(self.conn, kind, self.year, self.month, variant)
+        except ValueError as e:
+            QMessageBox.warning(self, self.windowTitle(), str(e))
+            return
+        folder = get_setting(self.conn, 'export.last_dir') or str(Path.home() / 'Documents')
+        path, _ = QFileDialog.getSaveFileName(self, self.tr('Save as'), str(Path(folder) / f'{stem}.{fmt}'),
+                                              f'{fmt.upper()} (*.{fmt})')
+        if not path:
+            return  # cancelled: back to the dialog
+        path = Path(path) if Path(path).suffix.lower() == f'.{fmt}' else Path(f'{path}.{fmt}')
+        try:
+            store.export(self.conn, kind, self.year, self.month, fmt, variant, copy_to=path)
         except (ValueError, PdfUnavailable, OSError, LookupError) as e:
             QMessageBox.warning(self, self.windowTitle(), str(e))
             return
+        set_setting(self.conn, 'export.last_dir', str(path.parent))
+        self.result_path = path
         box = QMessageBox(QMessageBox.Information, self.windowTitle(),
-                          self.tr('Saved:') + f'\n{self.result_path}', QMessageBox.Ok, self)
+                          self.tr('Saved:') + f'\n{self.result_path}\n\n' +
+                          self.tr('A copy is kept in the archive history.'), QMessageBox.Ok, self)
         open_btn = box.addButton(self.tr('Open folder'), QMessageBox.ActionRole)
         box.exec()
         if box.clickedButton() is open_btn:
