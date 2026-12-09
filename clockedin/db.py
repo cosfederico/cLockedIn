@@ -86,6 +86,27 @@ MIGRATIONS = [
     ALTER TABLE segment_v3 RENAME TO segment;
     CREATE INDEX segment_date ON segment(date);
     """,
+    """
+    -- the 'Pure' sheet is now called 'Contract' (contratto): document kind and its setting key
+    CREATE TABLE document_v4 (
+      id INTEGER PRIMARY KEY,
+      year INTEGER NOT NULL, month INTEGER,
+      kind TEXT NOT NULL CHECK (kind IN ('contratto', 'reale', 'dettaglio', 'report', 'esterno')),
+      variant TEXT,
+      format TEXT NOT NULL CHECK (format IN ('docx', 'pdf', 'md')),
+      path TEXT NOT NULL, sha256 TEXT NOT NULL, version INTEGER NOT NULL,
+      status TEXT NOT NULL CHECK (status IN ('bozza', 'definitivo', 'inviato', 'superato')),
+      sent_at TEXT, sent_to TEXT,
+      generated_at TEXT NOT NULL DEFAULT (datetime('now')),
+      data_snapshot TEXT, settings_snapshot TEXT, note TEXT);
+    INSERT INTO document_v4
+      SELECT id, year, month, CASE kind WHEN 'puro' THEN 'contratto' ELSE kind END, variant, format, path, sha256,
+             version, status, sent_at, sent_to, generated_at, data_snapshot, settings_snapshot, note FROM document;
+    DROP TABLE document;
+    ALTER TABLE document_v4 RENAME TO document;
+    CREATE INDEX document_month ON document(year, month, kind);
+    UPDATE settings SET key = 'doc.format.col_weights.contract' WHERE key = 'doc.format.col_weights.pure';
+    """,
 ]
 
 DEFAULT_SETTINGS = {
@@ -117,7 +138,7 @@ DEFAULT_SETTINGS = {
     'doc.format.align': ['center', 'center'],  # horizontal, vertical
     'doc.format.row_height_cm': 0.8,
     'doc.format.table_style': 'Table Grid',
-    'doc.format.col_weights.pure': [1388] * 7 + [1580],
+    'doc.format.col_weights.contract_ore': [1388] * 7 + [1580],
     'doc.format.col_weights.real': [1388] + [1084] * 8 + [1234],
     'doc.format.fixed_layout': True,
     'export.last_dir': None,  # folder chosen in the last export save dialog

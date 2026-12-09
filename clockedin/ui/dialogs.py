@@ -265,7 +265,7 @@ class AutofillDialog(QDialog):
 
 class ExportDialog(QDialog):
     """Export a month document into the archive, with the export gate (plan §6.1)."""
-    KINDS = [('puro', 'employer', 'Pure sheet'), ('reale', 'employer', 'Real sheet'),
+    KINDS = [('contratto', 'employer', 'Contract sheet'), ('reale', 'employer', 'Real sheet'),
              ('dettaglio', 'employer', 'Extra-hours detail (for the employer)'),
              ('dettaglio', 'internal', 'Extra-hours detail (internal: sources and evidence)')]
 

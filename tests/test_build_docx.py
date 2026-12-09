@@ -44,17 +44,17 @@ def grid(d, table=0):
 @pytest.fixture
 def reference(examples):
     """Import the Real reference document, then regenerate the month (title gives the surname)."""
-    pure_path, real_path = examples
+    contract_path, real_path = examples
     m = re.fullmatch(r'ORARIO (.+) \S+-\d\d', docx.Document(str(real_path)).paragraphs[0].text)
     conn = new_db(**{'user.surname': m[1], 'doc.format.page_size': 'Letter'})
     sheet = read_sheet(real_path)
     first = sheet.rows[0].date
     cut = (first.replace(day=28) + dt.timedelta(days=4)).replace(day=1)  # the whole month is in the past
     li.save(conn, li.prepare([sheet], load_schedule(conn), Calendar.from_settings(conn), cut), cut)
-    return conn, first.year, first.month, cut, {'pure': pure_path, 'real': real_path}
+    return conn, first.year, first.month, cut, {'contract': contract_path, 'real': real_path}
 
 
-@pytest.mark.parametrize('kind, build', [('pure', b.build_pure), ('real', b.build_real)])
+@pytest.mark.parametrize('kind, build', [('contract', b.build_contract), ('real', b.build_real)])
 def test_matches_reference_examples(reference, kind, build):
     conn, year, month, cut, paths = reference
     gen, ex = build(conn, year, month, now=cut), docx.Document(str(paths[kind]))
@@ -86,7 +86,7 @@ def test_a4_default_fills_text_width():
 def test_formatting_settings_apply():
     conn = new_db(**{'doc.format.cell_size_pt': 11, 'doc.format.font_family': 'Arial',
                      'doc.format.orientation': 'landscape', 'doc.format.title_color': '#112233'})
-    d = b.build_pure(conn, 2026, 8, now=NOW)
+    d = b.build_contract(conn, 2026, 8, now=NOW)
     body = d.tables[0]._tbl.findall(qn('w:tr'))[4]
     assert body.find('.//' + qn('w:sz')).get(qn('w:val')) == '22'
     assert body.find('.//' + qn('w:rFonts')).get(qn('w:ascii')) == 'Arial'
@@ -129,14 +129,14 @@ def setup_days(conn):
     w(7, '09:00', '18:00')
 
 
-def test_pure_and_real_special_rows():
+def test_contract_and_real_special_rows():
     conn = new_db()
     setup_days(conn)
-    pure, real = grid(b.build_pure(conn, 2026, 7, now=NOW)), grid(b.build_real(conn, 2026, 7, now=NOW))
+    contract, real = grid(b.build_contract(conn, 2026, 7, now=NOW)), grid(b.build_real(conn, 2026, 7, now=NOW))
     texts = lambda row: [c[3] for c in row]  # noqa: E731
-    assert texts(pure[2]) == ['01/07/2026', '-', '-', '14:00', '18:00', '4', '4', 'Remoto']
-    assert pure[3][1] == (1, 7, None, 'FERIE')
-    assert texts(pure[4]) == ['03/07/2026', 'PERMESSI', '8', '']
+    assert texts(contract[2]) == ['01/07/2026', '-', '-', '14:00', '18:00', '4', '4', 'Remoto']
+    assert contract[3][1] == (1, 7, None, 'FERIE')
+    assert texts(contract[4]) == ['03/07/2026', 'PERMESSI', '8', '']
     assert texts(real[3]) == ['02/07/2026', 'FERIE', '11:11', '11:15', '0:04', '', '']  # absence with work
     assert real[3][1][1] == 4
     assert texts(real[8]) == ['07/07/2026', '09:00', '13:00', '13:00', '18:00', '', '', '9', '', '']
@@ -151,8 +151,8 @@ def test_future_days_and_absence_blocks():
     assert real[2 + 9][1:] == [(1, 1, None, ''), (2, 1, None, '')] + [(c, 1, None, '') for c in range(3, 10)]
     assert real[2 + 23][1] == (1, 9, None, 'FERIE')  # 24/12 alone (Thu), 25-27 are other rows
     assert [r[1][2] for r in real[2 + 27:2 + 31]] == ['restart', 'continue', 'continue', 'continue']
-    pure = grid(b.build_pure(conn, 2026, 12, now=NOW))
-    assert pure[2 + 9][1][3] == '09:00'  # the Pure sheet still prints the schedule for future days
+    contract = grid(b.build_contract(conn, 2026, 12, now=NOW))
+    assert contract[2 + 9][1][3] == '09:00'  # the Contract sheet still prints the schedule for future days
 
 
 def test_detail_rows_reconcile_and_privacy():
@@ -177,11 +177,11 @@ def test_detail_rows_reconcile_and_privacy():
 def test_missing_surname_and_bad_pattern():
     conn = new_db(**{'user.surname': ''})
     with pytest.raises(ValueError, match='surname'):
-        b.build_pure(conn, 2026, 8, now=NOW)
+        b.build_contract(conn, 2026, 8, now=NOW)
     db.set_setting(conn, 'user.surname', 'X')
     db.set_setting(conn, 'doc.title_pattern', 'ORARIO {COGNOME}')
     with pytest.raises(ValueError, match='invalid pattern'):
-        b.build_pure(conn, 2026, 8, now=NOW)
+        b.build_contract(conn, 2026, 8, now=NOW)
 
 
 def test_variation_without_lunch_gap_keeps_its_boundary():
@@ -192,6 +192,6 @@ def test_variation_without_lunch_gap_keeps_its_boundary():
     db.add_segment(conn, dt.date(2026, 10, 8), '10:00', '18:00', 'office', 'manual', now=NOW)  # Thursday
     real = grid(b.build_real(conn, 2026, 10, now=NOW))
     assert [c[3] for c in real[2 + 7]][1:5] == ['10:00', '14:00', '14:00', '18:00']
-    pure = grid(b.build_pure(conn, 2026, 10, now=NOW))
-    assert [c[3] for c in pure[2 + 7]][1:5] == ['09:00', '13:00', '14:00', '18:00']  # real-only, Show off
-    assert [c[3] for c in pure[2 + 8]][1:5] == ['08:00', '12:00', '12:00', '16:00']  # contract, Show on
+    contract = grid(b.build_contract(conn, 2026, 10, now=NOW))
+    assert [c[3] for c in contract[2 + 7]][1:5] == ['09:00', '13:00', '14:00', '18:00']  # real-only, Show off
+    assert [c[3] for c in contract[2 + 8]][1:5] == ['08:00', '12:00', '12:00', '16:00']  # contract, Show on

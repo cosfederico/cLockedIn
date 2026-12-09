@@ -20,12 +20,12 @@ def _dir(env: str, key: str, default: Path | None = None) -> Path | None:
 
 @pytest.fixture
 def examples():
-    """A reference pair of one month: '<name>.docx' (Pure) and '<name>_Reale.docx' (Real)."""
+    """A reference pair of one month: '<name>.docx' (Contract) and '<name>_Reale.docx' (Real)."""
     d = _dir('CLOCKEDIN_EXAMPLES_DIR', 'examples_dir', ROOT / 'examples')
     for real in sorted(d.glob('*_Reale.docx')) if d.is_dir() else []:
-        pure = real.with_name(real.name.replace('_Reale', ''))
-        if pure.is_file():
-            return pure, real
+        contract = real.with_name(real.name.replace('_Reale', ''))
+        if contract.is_file():
+            return contract, real
     pytest.skip(f'no reference document pair in {d}')
 
 

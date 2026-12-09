@@ -26,7 +26,7 @@ def test_scope_and_show_combinations():
             assert s.standard(THU) == SHIFT
             assert s.printed(THU) == (SHIFT if show else STD)
             f = day_figures(THU, 'workday', SHIFT, 0, s)
-            assert (f.worked, f.pure, f.extra) == (480, 480, 0)  # Show never changes the figures
+            assert (f.worked, f.contract_ore, f.extra) == (480, 480, 0)  # Show never changes the figures
 
 
 def test_date_range_and_weekday():
@@ -75,7 +75,7 @@ def test_non_working_days_count_entirely():
         f = day_figures(WED, kind, [('11:11', '11:15')], 0, s)
         assert (f.contract, f.extra, f.shortfall) == (0, 4, 0), kind
     p = day_figures(WED, 'permesso_full', [], 480, s)
-    assert (p.contract, p.pure, p.extra, p.netto) == (480, 0, 0, 0)
+    assert (p.contract, p.contract_ore, p.extra, p.netto) == (480, 0, 0, 0)
 
 
 def test_default_kind():

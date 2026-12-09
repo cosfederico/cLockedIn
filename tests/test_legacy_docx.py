@@ -55,12 +55,12 @@ def test_real_layout(tmp_path):
     assert s.tot_ore_min == s.ore_sum == 32 * 60 + 27 and s.tot_permessi_min == 120
 
 
-def test_pure_and_old_layouts(tmp_path):
-    pure = read_sheet(make_doc(tmp_path / 'p.docx', b._header(False), [
+def test_contract_and_old_layouts(tmp_path):
+    contract = read_sheet(make_doc(tmp_path / 'p.docx', b._header(False), [
         ['01/06/2026', '09:00', '13:00', '14:00', '18:00', '8', '', 'Remoto'],
         ['', '', '', '', 'TOT', '8', '', ''],
     ], 8))
-    assert 'SERA' not in pure.columns and pure.rows[0].luogo == 'Remoto' and pure.tot_ore_min == 480
+    assert 'SERA' not in contract.columns and contract.rows[0].luogo == 'Remoto' and contract.tot_ore_min == 480
 
     old_header = [Row([Cell('DATA'), Cell('MATTINA', span=2), Cell('POMERIGGIO', span=2), Cell('ORE'),
                        Cell('PERMESSI'), Cell('FERIE'), Cell('LUOGO')], 'header'),

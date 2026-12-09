@@ -103,7 +103,7 @@ def test_panel_confirm_and_export(win, qapp, tmp_path):
     monkey.undo()
     assert offered[0].endswith('ORARIO_ROSSI_Giugno_26.docx')
     assert e.result_path == tmp_path / 'chosen' / 'giugno.docx' and e.result_path.is_file()
-    archived = tmp_path / 'Archivio' / '2026' / 'Documenti' / 'Puro' / 'ORARIO_ROSSI_Giugno_26.docx'
+    archived = tmp_path / 'Archivio' / '2026' / 'Documenti' / 'Contratto' / 'ORARIO_ROSSI_Giugno_26.docx'
     assert archived.read_bytes() == e.result_path.read_bytes()  # history copy in the archive
     assert db.get_setting(win.conn, 'export.last_dir') == str(tmp_path / 'chosen')
 

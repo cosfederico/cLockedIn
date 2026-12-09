@@ -62,7 +62,7 @@ class Schedule:
         return self._resolve(date, ('base', 'contract', 'real'))
 
     def printed(self, date: dt.date) -> Times:
-        """Times the Pure doc prints: only variations/overrides with show on (display only)."""
+        """Times the Contract doc prints: only variations/overrides with show on (display only)."""
         return self._resolve(date, ('base', 'contract', 'real'), printed=True)
 
     def shown_variations(self, date: dt.date) -> list[str]:
@@ -123,8 +123,8 @@ class DayFigures:
     worked: int  # Real ORE
     contract: int
     permessi: int
-    pure: int  # Pure ORE
-    extra: int  # worked - pure, signed
+    contract_ore: int  # ORE on the Contract sheet: contract minus permessi
+    extra: int  # worked - contract_ore, signed
     out_of_schedule: list[Interval]
     shortfall: int  # so that total(out_of_schedule) - shortfall == extra
 
@@ -137,11 +137,12 @@ def day_figures(date: dt.date, kind: str, segments: Times, permessi: int, schedu
     worked = intervals_of(segments)
     has_contract = kind in CONTRACT_KINDS
     contract = total(intervals_of(schedule.contract(date))) if has_contract else 0
-    pure = max(0, contract - permessi) if has_contract else 0
+    contract_ore = max(0, contract - permessi) if has_contract else 0
     standard = intervals_of(schedule.standard(date)) if has_contract else []
     out = subtract(worked, standard)
     in_schedule = total(worked) - total(out)
     shortfall = contract - in_schedule - permessi if has_contract else 0
     if has_contract and permessi > contract:
         shortfall += permessi - contract  # keep the identity when permessi exceed the contract
-    return DayFigures(total(worked), contract, permessi, pure, total(worked) - pure, out, shortfall)
+    return DayFigures(total(worked), contract, permessi, contract_ore, total(worked) - contract_ore, out,
+                      shortfall)

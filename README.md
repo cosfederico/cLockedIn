@@ -1,7 +1,7 @@
 # cLockedIn
 
 Windows desktop app to track working hours, extra hours and absences, and to generate the monthly
-timesheet documents ("Fogli Ore": Pure, Real, Detail) and hours reports.
+timesheet documents ("Fogli Ore": Contract, Real, Detail) and hours reports.
 
 The app is general-purpose: names, schedules, office, holidays, file names and document formatting are
 all settings. No personal data is shipped or stored in this repository.
@@ -12,7 +12,7 @@ all settings. No personal data is shipped or stored in this repository.
 |---|---|---|
 | 0 | Minimal legacy `.docx` reader | Done |
 | 1 | Core + migration: DB, rules, interval math, legacy import, report | Done |
-| 2 | Document generation (Pure / Real / Detail, DOCX + PDF) | Done |
+| 2 | Document generation (Contract / Real / Detail, DOCX + PDF) | Done |
 | 3 | Main UI | Done |
 | 4 | Background: tray, autostart, prompts, autofill | – |
 | 5 | Importers: calls CSV, Google Timeline | – |
@@ -74,7 +74,7 @@ Check files from the command line:
 |---|---|
 | `clockedin/model.py` | `HH:MM` and hours parsing/formatting; interval union/subtract/total, midnight crossing |
 | `clockedin/db.py` | SQLite schema with versioned migrations (`PRAGMA user_version`), settings (JSON values with defaults), schedule templates, day/segment writes with validation (no work recorded after today) |
-| `clockedin/rules.py` | Schedule resolution: base → contract variations → real variations, per-day overrides, and the Pure-doc printed times (Show). Holiday calendar (`holidays` package + user days off). Per-day figures: worked, contract, Pure ORE, signed extra, out-of-schedule intervals and shortfall (`out − shortfall = extra`) |
+| `clockedin/rules.py` | Schedule resolution: base → contract variations → real variations, per-day overrides, and the Contract-doc printed times (Show). Holiday calendar (`holidays` package + user days off). Per-day figures: worked, contract, Pure ORE, signed extra, out-of-schedule intervals and shortfall (`out − shortfall = extra`) |
 | `clockedin/docs/report.py` | `Mese \| Contratto \| Lavorate \| Permessi \| Extra \| Netto` per month + total; the current month counts up to yesterday; Markdown output |
 | `clockedin/importers/legacy_import.py` | Reader rows → `day`/`segment` rows in two steps (`prepare` for a preview, `save`). Generic rules, nothing about specific files |
 
@@ -100,16 +100,16 @@ previously imported segments of those days; manual entries stay. Schema migratio
 
 | Module | What |
 |---|---|
-| `clockedin/docs/build_docx.py` | Pure, Real and Detail documents built from the DB only. Work is placed in MATTINO / POMERIGGIO / SERA from the day's schedule (no lunch → `13:00 \| 13:00`, extra right after the afternoon extends POMERIGGIO, 1/2/3+ interval encoding in SERA). Absences span the row and consecutive weekdays merge vertically; future days stay empty in the Real doc. All formatting comes from `doc.format.*` settings (A4 by default; column widths are proportions scaled to the page) |
+| `clockedin/docs/build_docx.py` | Contract, Real and Detail documents built from the DB only. Work is placed in MATTINO / POMERIGGIO / SERA from the day's schedule (no lunch → `13:00 \| 13:00`, extra right after the afternoon extends POMERIGGIO, 1/2/3+ interval encoding in SERA). Absences span the row and consecutive weekdays merge vertically; future days stay empty in the Real doc. All formatting comes from `doc.format.*` settings (A4 by default; column widths are proportions scaled to the page) |
 | `clockedin/docs/pdf.py` | DOCX → PDF with LibreOffice (`soffice --headless`, private profile). Clear error and nothing written when LibreOffice is missing |
-| `clockedin/archive/store.py` | Export into `Archivio/<year>/Documenti/<Puro\|Reale\|Dettaglio>/`, named from `doc.filename_pattern`. A new export never overwrites: the previous file moves to `Storico/` (`_vN`, status `superato`). Each file is registered in `document` with its SHA-256, version, the month's data snapshot and the settings used. File moves and DB registration succeed together or not at all. `export_issues()` lists what to warn about before exporting |
+| `clockedin/archive/store.py` | Export into `Archivio/<year>/Documenti/<Contratto\|Reale\|Dettaglio>/`, named from `doc.filename_pattern`. A new export never overwrites: the previous file moves to `Storico/` (`_vN`, status `superato`). Each file is registered in `document` with its SHA-256, version, the month's data snapshot and the settings used. File moves and DB registration succeed together or not at all. `export_issues()` lists what to warn about before exporting |
 
 Detail document: one section per day with out-of-schedule work or non-zero extra. Rows are the out-of-schedule
 pieces (+), schedule gaps such as a late arrival (−) and permessi (+), so they always add up to the day's extra.
 The default **employer** variant has no source/evidence columns and hides private notes; the **internal**
 variant (`_Dettaglio_interno`, "uso interno") shows everything.
 
-Given a reference Pure/Real pair of an existing month, the regenerated documents match it cell by cell
+Given a reference Contract/Real pair of an existing month, the regenerated documents match it cell by cell
 (text, merges, TOT), including fonts, title, margins and column proportions (see Tests).
 
 ## Stage 3: main window

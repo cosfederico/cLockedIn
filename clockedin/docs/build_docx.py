@@ -1,4 +1,4 @@
-"""Pure / Real / Detail monthly documents as DOCX, built from the DB only (plan §6).
+"""Contract / Real / Detail monthly documents as DOCX, built from the DB only (plan §6).
 
 Layout (columns, merges, TOT row) follows plan §6.0-§6.4; every formatting value comes from the
 doc.format.* settings.
@@ -173,7 +173,7 @@ def _merge_absence_blocks(rows: list[Row], span: int) -> None:
             head = c
 
 
-def pure_rows(views: list[DayView], schedule: Schedule, f: Formats = Formats()) -> list[Row]:
+def contract_rows(views: list[DayView], schedule: Schedule, f: Formats = Formats()) -> list[Row]:
     rows = _header(False)
     body = []
     for v in views:
@@ -196,10 +196,10 @@ def pure_rows(views: list[DayView], schedule: Schedule, f: Formats = Formats()) 
             printed = schedule_intervals(schedule.printed(v.date))
             m, a, _ = split_slots(printed, printed)
             dash = False
-        body.append(Row(_cells(date, *pair(m, dash, f.t), *pair(a, dash, f.t), fmt_hours(v.figures.pure),
+        body.append(Row(_cells(date, *pair(m, dash, f.t), *pair(a, dash, f.t), fmt_hours(v.figures.contract_ore),
                                _hours(v.permessi), luogo)))
     _merge_absence_blocks(body, 7)
-    return rows + body + [_total(8, 5, sum(v.figures.pure for v in views), sum(v.permessi for v in views))]
+    return rows + body + [_total(8, 5, sum(v.figures.contract_ore for v in views), sum(v.permessi for v in views))]
 
 
 def real_rows(views: list[DayView], schedule: Schedule, f: Formats = Formats()) -> list[Row]:
@@ -401,10 +401,10 @@ def month_context(conn, year: int, month: int, now: dt.date | None = None) -> Co
     return Context(schedule, views)
 
 
-def build_pure(conn, year: int, month: int, now: dt.date | None = None):
+def build_contract(conn, year: int, month: int, now: dt.date | None = None):
     ctx, f = month_context(conn, year, month, now), _fmt(conn)
     d = new_document(f, render_pattern(conn, get_setting(conn, 'doc.title_pattern'), year, month))
-    add_table(d, pure_rows(ctx.views, ctx.schedule, formats(conn)), f['col_weights.pure'], f)
+    add_table(d, contract_rows(ctx.views, ctx.schedule, formats(conn)), f['col_weights.contract_ore'], f)
     return d
 
 
@@ -436,7 +436,7 @@ def build_detail(conn, year: int, month: int, variant: str = 'employer', now: dt
         month_extra += v.figures.extra
         names = ' — '.join(ctx.schedule.shown_variations(v.date))
         heading = (f'{fm.d(v.date)} ({WEEKDAYS[v.date.weekday()]}) — extra '
-                   f'{fmt_hours(v.figures.extra, signed=True)} (Reale − Puro) — {KIND_NAMES[v.kind]}'
+                   f'{fmt_hours(v.figures.extra, signed=True)} (Reale − Contratto) — {KIND_NAMES[v.kind]}'
                    + (f' / {v.luogo}' if v.luogo else '') + (f' — {names}' if names else ''))
         d.add_paragraph(heading, style='Heading 2')
         table_rows = [Row(_cells(*head), 'header')]
@@ -454,7 +454,7 @@ def build_detail(conn, year: int, month: int, variant: str = 'employer', now: dt
     d.add_paragraph('Riepilogo del mese', style='Heading 2')
     summary = [Row(_cells('Tipo', 'Totale'), 'header')]
     summary += [Row(_cells(k, fmt_hours(m, signed=True)), 'plain') for k, m in by_activity.items()]
-    summary.append(Row(_cells('Totale extra (Reale − Puro)', fmt_hours(month_extra, signed=True)), 'plain'))
+    summary.append(Row(_cells('Totale extra (Reale − Contratto)', fmt_hours(month_extra, signed=True)), 'plain'))
     add_table(d, summary, [3, 1], f)
     if internal and by_source:
         d.add_paragraph('Per fonte', style='Heading 2')

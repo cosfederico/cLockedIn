@@ -18,8 +18,8 @@ from clockedin.docs.pdf import find_soffice, to_pdf
 from clockedin.docs.report import month_row, to_markdown, year_report
 from clockedin.fmt import formats
 
-FOLDERS = {'puro': 'Puro', 'reale': 'Reale', 'dettaglio': 'Dettaglio'}
-SUFFIX = {'puro': '', 'reale': '_Reale', 'dettaglio': '_Dettaglio'}
+FOLDERS = {'contratto': 'Contratto', 'reale': 'Reale', 'dettaglio': 'Dettaglio'}
+SUFFIX = {'contratto': '', 'reale': '_Reale', 'dettaglio': '_Dettaglio'}
 
 
 def archive_root(conn) -> Path:
@@ -114,7 +114,7 @@ def export(conn, kind: str, year: int, month: int, fmt: str = 'docx', variant: s
     if kind == 'dettaglio':
         doc = b.build_detail(conn, year, month, variant, now)
     else:
-        doc = (b.build_pure if kind == 'puro' else b.build_real)(conn, year, month, now)
+        doc = (b.build_contract if kind == 'contratto' else b.build_real)(conn, year, month, now)
         variant = None
     docs = archive_root(conn) / str(year) / 'Documenti'
     folder, storico = docs / FOLDERS[kind], docs / 'Storico'

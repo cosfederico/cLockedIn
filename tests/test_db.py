@@ -61,3 +61,20 @@ def test_failed_migration_leaves_db_unchanged(tmp_path, monkeypatch):
     conn = db.connect(path)
     assert conn.execute('PRAGMA user_version').fetchone()[0] == len(db.MIGRATIONS)
     assert conn.execute("SELECT count(*) FROM sqlite_master WHERE name = 'extra'").fetchone()[0] == 0
+
+
+def test_migration_renames_pure_documents(tmp_path):
+    import sqlite3
+    path = str(tmp_path / 'old.db')
+    old = sqlite3.connect(path)
+    for ddl in db.MIGRATIONS[:3]:  # a database from before the rename
+        old.executescript(ddl)
+    old.execute('PRAGMA user_version = 3')
+    old.execute("INSERT INTO document (year, month, kind, format, path, sha256, version, status) "
+                "VALUES (2026, 6, 'puro', 'docx', 'x.docx', 'h', 1, 'bozza')")
+    old.execute("INSERT INTO settings VALUES ('doc.format.col_weights.pure', '[1, 2]')")
+    old.commit()
+    old.close()
+    conn = db.connect(path)
+    assert conn.execute('SELECT kind FROM document').fetchone()[0] == 'contratto'
+    assert db.get_setting(conn, 'doc.format.col_weights.contract') == [1, 2]

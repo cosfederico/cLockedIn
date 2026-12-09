@@ -39,16 +39,16 @@ def test_export_registers_and_versions(conn, tmp_path):
 
 
 def test_unregistered_file_is_never_overwritten(conn, tmp_path):
-    target = tmp_path / 'Archivio' / '2026' / 'Documenti' / 'Puro' / 'ORARIO_ROSSI_Luglio_26.docx'
+    target = tmp_path / 'Archivio' / '2026' / 'Documenti' / 'Contratto' / 'ORARIO_ROSSI_Luglio_26.docx'
     target.parent.mkdir(parents=True)
     target.write_bytes(b'user file')
-    store.export(conn, 'puro', 2026, 7, now=NOW)
+    store.export(conn, 'contratto', 2026, 7, now=NOW)
     kept = tmp_path / 'Archivio' / '2026' / 'Documenti' / 'Storico' / 'ORARIO_ROSSI_Luglio_26_v0.docx'
     assert kept.read_bytes() == b'user file'
 
 
 def test_failure_leaves_archive_and_db_unchanged(conn, monkeypatch):
-    path = store.export(conn, 'puro', 2026, 7, now=NOW)
+    path = store.export(conn, 'contratto', 2026, 7, now=NOW)
     before, rows_before = path.read_bytes(), docs(conn)
 
     def boom(*a, **k):
@@ -56,7 +56,7 @@ def test_failure_leaves_archive_and_db_unchanged(conn, monkeypatch):
 
     monkeypatch.setattr(store, '_register', boom)
     with pytest.raises(OSError):
-        store.export(conn, 'puro', 2026, 7, now=NOW)
+        store.export(conn, 'contratto', 2026, 7, now=NOW)
     assert path.read_bytes() == before
     assert docs(conn) == rows_before
     storico = path.parent.parent / 'Storico'
