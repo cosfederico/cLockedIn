@@ -9,19 +9,23 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox,
                                QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser, QVBoxLayout, QWidget)
 
+from clockedin.i18n import N_
 from clockedin import day_edit as de
 from clockedin.archive import store
 from clockedin.db import get_setting, set_setting, today
 from clockedin.docs.build_docx import PAGE_SIZES_CM
+from clockedin.docs.labels import LANGUAGES, labels
 from clockedin.docs.pdf import PdfUnavailable, find_soffice
 from clockedin.docs.report import to_markdown, year_report
 from clockedin.importers import legacy_import as li
 from clockedin.fmt import DATE_FORMATS, Formats, formats
+from clockedin.i18n import APP_LANGUAGES
 from clockedin.model import fmt_hours
 from clockedin.ui.widgets import DateField, TimeEdit
+from clockedin.ui.translator import tr_error
 
-ACTIVITIES = {'office': 'Office', 'remote': 'Remote', 'phone_call': 'Phone call',
-              'in_person_meeting': 'In-person meeting', 'online_meeting': 'Online meeting'}
+ACTIVITIES = {'office': N_('Office'), 'remote': N_('Remote'), 'phone_call': N_('Phone call'),
+              'in_person_meeting': N_('In-person meeting'), 'online_meeting': N_('Online meeting')}
 
 
 def time_field(conn, text: str = '') -> TimeEdit:
@@ -101,14 +105,14 @@ class SegmentDialog(QDialog):
                 de.add_extra(self.conn, self.date.value(), start, end, self.activity.currentData(),
                              self.note.text(), self.private.isChecked(), today(self.conn))
         except ValueError as e:  # EditError, or an impossible time in a field
-            QMessageBox.warning(self, self.windowTitle(), str(e))
+            QMessageBox.warning(self, self.windowTitle(), tr_error(e))
             return
         super().accept()
 
 
 class AbsenceDialog(QDialog):
     """Ferie / festività / malattia / permesso over a date range (plan §7.3)."""
-    KINDS = {'ferie': 'Holiday', 'festivita': 'Public holiday', 'malattia': 'Sick', 'permesso': 'Leave (permesso)'}
+    KINDS = {'ferie': N_('Holiday'), 'festivita': N_('Public holiday'), 'malattia': N_('Sick'), 'permesso': N_('Leave (permesso)')}
 
     def __init__(self, conn, schedule, calendar, first: dt.date, last: dt.date, parent=None):
         super().__init__(parent)
@@ -125,7 +129,7 @@ class AbsenceDialog(QDialog):
         row = QHBoxLayout(hours)
         row.setContentsMargins(0, 0, 0, 0)
         self.leave_hours = QLabel()
-        for w in (QLabel(self.tr('from')), self.leave_from, QLabel(self.tr('to')), self.leave_to, self.leave_hours):
+        for w in (QLabel(self.tr('from')), self.leave_from, QLabel(self.tr('until')), self.leave_to, self.leave_hours):
             row.addWidget(w)
         row.addStretch()
         self.worked = QCheckBox(self.tr('Worked anyway (e.g. remotely): keep as a working day'))
@@ -175,7 +179,7 @@ class AbsenceDialog(QDialog):
                                      self.schedule, self.calendar, interval=interval,
                                      sick_but_worked=self.worked.isEnabled() and self.worked.isChecked())
         except ValueError as e:
-            QMessageBox.warning(self, self.windowTitle(), str(e))
+            QMessageBox.warning(self, self.windowTitle(), tr_error(e))
             return
         if not changed:
             QMessageBox.information(self, self.windowTitle(), self.tr('No working days in the selected range.'))
@@ -214,7 +218,7 @@ class LunchDialog(QDialog):
             de.set_lunch(self.conn, self.date, self.start.value(),
                          0 if self.skipped.isChecked() else self.minutes.value(), self.schedule, today(self.conn))
         except ValueError as e:
-            QMessageBox.warning(self, self.windowTitle(), str(e))
+            QMessageBox.warning(self, self.windowTitle(), tr_error(e))
             return
         super().accept()
 
@@ -257,16 +261,16 @@ class AutofillDialog(QDialog):
         try:
             de.autofill(self.conn, self.days, self.schedule, self.now)
         except ValueError as e:
-            QMessageBox.warning(self, self.windowTitle(), str(e))
+            QMessageBox.warning(self, self.windowTitle(), tr_error(e))
             return
         super().accept()
 
 
 class ExportDialog(QDialog):
     """Export a month document into the archive, with the export gate (plan §6.1)."""
-    KINDS = [('contratto', 'employer', 'Contract sheet'), ('reale', 'employer', 'Real sheet'),
-             ('dettaglio', 'employer', 'Extra-hours detail (for the employer)'),
-             ('dettaglio', 'internal', 'Extra-hours detail (internal: sources and evidence)')]
+    KINDS = [('contratto', 'employer', N_('Contract sheet')), ('reale', 'employer', N_('Real sheet')),
+             ('dettaglio', 'employer', N_('Extra-hours detail (for the employer)')),
+             ('dettaglio', 'internal', N_('Extra-hours detail (internal: sources and evidence)'))]
 
     def __init__(self, conn, year: int, month: int, parent=None):
         super().__init__(parent)
@@ -301,7 +305,7 @@ class ExportDialog(QDialog):
         try:
             stem = store.export_stem(self.conn, kind, self.year, self.month, variant)
         except ValueError as e:
-            QMessageBox.warning(self, self.windowTitle(), str(e))
+            QMessageBox.warning(self, self.windowTitle(), tr_error(e))
             return
         folder = get_setting(self.conn, 'export.last_dir') or str(Path.home() / 'Documents')
         path, _ = QFileDialog.getSaveFileName(self, self.tr('Save as'), str(Path(folder) / f'{stem}.{fmt}'),
@@ -312,7 +316,7 @@ class ExportDialog(QDialog):
         try:
             store.export(self.conn, kind, self.year, self.month, fmt, variant, copy_to=path)
         except (ValueError, PdfUnavailable, OSError, LookupError) as e:
-            QMessageBox.warning(self, self.windowTitle(), str(e))
+            QMessageBox.warning(self, self.windowTitle(), tr_error(e))
             return
         set_setting(self.conn, 'export.last_dir', str(path.parent))
         self.result_path = path
@@ -358,7 +362,7 @@ class ImportDialog(QDialog):
         try:
             li.save(self.conn, self.prepared, self.cutoff)
         except (ValueError, OSError) as e:
-            QMessageBox.warning(self, self.windowTitle(), self.tr('Nothing was imported:') + f'\n{e}')
+            QMessageBox.warning(self, self.windowTitle(), self.tr('Nothing was imported:') + f'\n{tr_error(e)}')
             return
         super().accept()
 
@@ -396,6 +400,14 @@ class SettingsDialog(QDialog):
         self.time_format.addItem(self.tr('24-hour (18:30)'), '24h')
         self.time_format.addItem(self.tr('12-hour (6:30 PM)'), '12h')
         self.time_format.setCurrentIndex(self.time_format.findData(get_setting(conn, 'display.time_format')))
+        self.app_language, self.doc_language = QComboBox(), QComboBox()
+        for box, options, key in ((self.app_language, APP_LANGUAGES, 'app.language'),
+                                  (self.doc_language, LANGUAGES, 'doc.language')):
+            for code, name in options.items():
+                box.addItem(name, code)
+            box.setCurrentIndex(max(0, box.findData(get_setting(conn, key))))
+        form.addRow(self.tr('App language (after a restart)'), self.app_language)
+        form.addRow(self.tr('Document language'), self.doc_language)
         form.addRow(self.tr('Date format (app and documents)'), self.date_format)
         form.addRow(self.tr('Time format (app and documents)'), self.time_format)
         form.addRow(self.tr('Page size'), self.page)
@@ -436,7 +448,7 @@ class SettingsDialog(QDialog):
         try:
             lat, lon = location.current_position(timeout_s=15)
         except location.LocationUnavailable as e:
-            QMessageBox.warning(self, self.windowTitle(), str(e))
+            QMessageBox.warning(self, self.windowTitle(), tr_error(e))
             return
         finally:
             QGuiApplication.restoreOverrideCursor()
@@ -453,7 +465,7 @@ class SettingsDialog(QDialog):
         self.provider = QComboBox()
         self.provider.addItem(self.tr('Automatic (first available)'), '')
         for name in providers.detect():
-            self.provider.addItem(providers.LABELS[name], name)
+            self.provider.addItem(self.tr(providers.LABELS[name]), name)
         self.provider.setCurrentIndex(max(0, self.provider.findData(get_setting(self.conn, 'agent.provider'))))
         self.base_url = QLineEdit(get_setting(self.conn, 'agent.base_url'))
         self.model = QLineEdit(get_setting(self.conn, 'agent.model'))
@@ -513,6 +525,8 @@ class SettingsDialog(QDialog):
                            ('doc.format.page_size', self.page.currentText()), ('holidays.country', country),
                            ('display.date_format', self.date_format.currentData()),
                            ('display.time_format', self.time_format.currentData()),
+                           ('app.language', self.app_language.currentData()),
+                           ('doc.language', self.doc_language.currentData()),
                            ('office.lat', office[0]), ('office.lon', office[1]),
                            *((k, box.isChecked()) for k, box in self.checks.items()),
                            ('agent.provider', self.provider.currentData()),
@@ -525,7 +539,7 @@ class SettingsDialog(QDialog):
             try:
                 providers.set_api_key(self.api_key.text())
             except Exception as e:  # no credential store: say so, never fall back to plain text
-                QMessageBox.warning(self, self.windowTitle(), self.tr('The API key could not be stored: ') + str(e))
+                QMessageBox.warning(self, self.windowTitle(), self.tr('The API key could not be stored: ') + tr_error(e))
         super().accept()
 
 
@@ -538,7 +552,7 @@ class ReportDialog(QDialog):
         self.setWindowTitle(self.tr('Hours report') + f' {year}')
         lay = QVBoxLayout(self)
         view = QTextBrowser()
-        view.setMarkdown(to_markdown(year_report(conn, year), formats(conn)))
+        view.setMarkdown(to_markdown(year_report(conn, year), formats(conn), labels(conn)))
         lay.addWidget(view)
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
         save = buttons.addButton(self.tr('Save to archive'), QDialogButtonBox.ActionRole)
@@ -551,6 +565,6 @@ class ReportDialog(QDialog):
         try:
             path = store.export_report(self.conn, self.year)
         except (OSError, ValueError) as e:
-            QMessageBox.warning(self, self.windowTitle(), str(e))
+            QMessageBox.warning(self, self.windowTitle(), tr_error(e))
             return
         QMessageBox.information(self, self.windowTitle(), self.tr('Saved:') + f'\n{path}')

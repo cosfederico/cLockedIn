@@ -10,21 +10,32 @@ from clockedin.db import today
 from clockedin.docs import build_docx as b
 from clockedin.docs.report import month_row
 from clockedin.fmt import formats
+from clockedin.i18n import N_
 from clockedin.model import fmt_hours, to_interval, to_min, total
 from clockedin.rules import CONTRACT_KINDS, Calendar, load_schedule
+from clockedin.ui.translator import tr_error
 
 
 def tr(text: str) -> str:
     return QCoreApplication.translate('MonthModel', text)
 
 
-COLUMNS = ['Date', 'Morning in', 'Morning out', 'Afternoon in', 'Afternoon out', 'Evening in', 'Evening out',
-           'Hours', 'Leave', 'Place', 'Extra']
+COLUMNS = [N_('Date'), N_('Morning in'), N_('Morning out'), N_('Afternoon in'), N_('Afternoon out'), N_('Evening in'), N_('Evening out'),
+           N_('Hours'), N_('Leave'), N_('Place'), N_('Extra')]
 SLOT_COLS = {1: 'm_in', 2: 'm_out', 3: 'a_in', 4: 'a_out'}
 PLACE_COL = 9
-PLACES = {'In sede': 'Office', 'Remoto': 'Remote'}  # stored value -> UI label
-KIND_TEXT = {'ferie': 'Holiday', 'festivita': 'Public holiday', 'malattia': 'Sick', 'absence': 'Absence',
-             'permesso_full': 'Leave (full day)'}
+PLACES = {'In sede': N_('Office'), 'Remoto': N_('Remote')}  # stored value -> UI label
+KIND_TEXT = {'ferie': N_('Holiday'), 'festivita': N_('Public holiday'), 'malattia': N_('Sick'), 'absence': N_('Absence'),
+             'permesso_full': N_('Leave (full day)')}
+WEEKDAYS = [N_('Mon'), N_('Tue'), N_('Wed'), N_('Thu'), N_('Fri'), N_('Sat'), N_('Sun')]
+WEEKDAYS_LONG = [N_('Monday'), N_('Tuesday'), N_('Wednesday'), N_('Thursday'), N_('Friday'), N_('Saturday'),
+                 N_('Sunday')]
+
+
+def weekday(d, long: bool = False) -> str:
+    return tr((WEEKDAYS_LONG if long else WEEKDAYS)[d.weekday()])
+
+
 NO_LUNCH = '—'
 # translucent tints: readable with light and dark themes, and under the selection colour
 COLORS = {'missing': QColor(230, 60, 60, 70), 'absence': QColor(90, 140, 230, 45), 'off': QColor(128, 128, 128, 45),
@@ -99,7 +110,7 @@ class MonthModel(QAbstractTableModel):
     def _row(self, v, flags) -> DayRow:
         ds = de.day_segments(self.conn, v.date, self.schedule)
         fm = self.fm
-        texts = [f'{v.date:%a} {fm.d_short(v.date)}'] + [''] * 10
+        texts = [f'{weekday(v.date)} {fm.d_short(v.date)}'] + [''] * 10
         row = DayRow(v.date, v.kind, texts, future=v.date > self.now, segments=ds.main + ds.evening)
         absence = v.kind in b.FULL_ABSENCE
         if absence:
@@ -197,7 +208,7 @@ class MonthModel(QAbstractTableModel):
             else:
                 return False
         except de.EditError as e:
-            self.error.emit(f'{row.date:%d/%m}: {e}')
+            self.error.emit(f'{self.fm.d_short(row.date)}: {tr_error(e)}')
             return False
         QTimer.singleShot(0, self.reload)  # don't reset the model while the editor is still closing
         return True

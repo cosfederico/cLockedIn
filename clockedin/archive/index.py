@@ -10,7 +10,8 @@ from pathlib import Path
 from clockedin.archive.store import archive_root, month_snapshot
 from clockedin.db import today
 from clockedin.docs import build_docx as b
-from clockedin.docs.report import MONTHS, month_row
+from clockedin.docs.labels import labels
+from clockedin.docs.report import month_row
 from clockedin.rules import Calendar, load_schedule
 
 
@@ -59,7 +60,7 @@ def overview(conn, year: int) -> list[MonthInfo]:
         last = dt.date(year, m, _cal.monthrange(year, m)[1])
         proposals = conn.execute("SELECT count(*) FROM segment WHERE status = 'proposed' AND date BETWEEN ? AND ?",
                                  (dt.date(year, m, 1).isoformat(), last.isoformat())).fetchone()[0]
-        out.append(MonthInfo(m, MONTHS[m - 1], month_row(conn, year, m, schedule=schedule, calendar=calendar, now=now),
+        out.append(MonthInfo(m, labels(conn)['months'][m - 1], month_row(conn, year, m, schedule=schedule, calendar=calendar, now=now),
                              len(docs), sum(d['status'] == 'inviato' for d in docs),
                              sum(is_stale(conn, d) for d in docs), incomplete, proposals))
     return out
@@ -80,12 +81,13 @@ class Piece:
 def extra_pieces(conn, first: dt.date, last: dt.date) -> list[Piece]:
     """Every out-of-schedule piece of counted work in the period (what the Detail document lists as work)."""
     schedule, calendar, now = load_schedule(conn), Calendar.from_settings(conn), today(conn)
+    lab = labels(conn)
     out = []
     for y, m in months(first, last):
         for v in b.load_month(conn, y, m, schedule, calendar, now):
             if first <= v.date <= last and not v.future:
                 out += [Piece(v.date, r.start, r.end, r.minutes, r.activity, r.source, r.note, v.kind)
-                        for r in b.detail_rows(v, schedule) if r.kind == 'work']
+                        for r in b.detail_rows(v, schedule, lab) if r.kind == 'work']
     return out
 
 

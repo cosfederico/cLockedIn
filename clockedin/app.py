@@ -58,6 +58,8 @@ def main(argv: list[str] | None = None) -> int:
 
     conn = db.connect(str(path))
     ensure_defaults(conn)
+    from clockedin.ui import translator
+    translator.install(app, db.get_setting(conn, 'app.language'))
     backup_dir = path.parent / 'backup'
     win = MainWindow(conn, backup_dir)
     controller = Controller(app, conn, win, autostart_launch=args.autostart, manage_autostart=args.db is None)

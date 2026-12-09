@@ -12,7 +12,7 @@ from clockedin.fmt import formats
 from clockedin.model import DAY, to_interval, to_min
 from clockedin.rules import default_kind
 from clockedin.ui.day_panel import ACTIVITY_COLORS
-from clockedin.ui.month_model import KIND_TEXT, tr
+from clockedin.ui.month_model import KIND_TEXT, tr, weekday
 
 
 @dataclass
@@ -93,7 +93,7 @@ class WeekView(QWidget):
             font.setBold(d == now)
             p.setFont(font)
             p.setPen(QPen(text))
-            label = f'{d:%a} {fm.d_short(d)}'
+            label = f'{weekday(d)} {fm.d_short(d)}'
             if info['kind'] in FULL_ABSENCE:
                 label += '\n' + tr(KIND_TEXT[info['kind']])
             p.drawText(head, Qt.AlignCenter, label)

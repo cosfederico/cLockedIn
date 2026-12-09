@@ -15,22 +15,15 @@ from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 
 from clockedin.db import DEFAULT_SETTINGS, get_setting, today
-from clockedin.docs.report import MONTHS
+from clockedin.docs.labels import LABELS, labels
 from clockedin.fmt import Formats, formats
 from clockedin.model import DAY, Interval, fmt_hours, subtract, to_interval, total, union
 from clockedin.rules import (CONTRACT_KINDS, COUNTED_STATUSES, Calendar, DayFigures, Schedule, day_figures, default_kind,
                              intervals_of, load_schedule)
 
-# shortcut: Italian document labels only; the per-language table comes with i18n (milestone 11)
-HEAD = {'DATA': 'DATA', 'MATTINO': 'MATTINO', 'POMERIGGIO': 'POMERIGGIO', 'SERA': 'SERA', 'ENTRATA': 'ENTRATA',
-        'USCITA': 'USCITA', 'ORE': 'ORE', 'PERMESSI': 'PERMESSI', 'LUOGO': 'LUOGO', 'TOT': 'TOT'}
-KIND_LABELS = {'ferie': 'FERIE', 'festivita': 'FESTIVITÀ', 'malattia': 'MALATTIA', 'absence': 'ASSENZA',
-               'permesso_full': 'PERMESSI'}
-KIND_NAMES = {'workday': 'giorno lavorativo', 'weekend': 'giorno non lavorativo', 'ferie': 'ferie',
-              'festivita': 'festività', 'malattia': 'malattia', 'absence': 'assenza', 'permesso_full': 'permesso'}
-ACTIVITY_LABELS = {'office': 'Ufficio', 'phone_call': 'Telefonata', 'in_person_meeting': 'Riunione in presenza',
-                   'online_meeting': 'Riunione online', 'remote': 'Remoto'}
-WEEKDAYS = ['lunedì', 'martedì', 'mercoledì', 'giovedì', 'venerdì', 'sabato', 'domenica']
+IT = LABELS['it']  # Italian defaults, also used as names by callers that don't pass a language
+HEAD, KIND_LABELS, KIND_NAMES = IT['head'], IT['kind_labels'], IT['kind_names']
+ACTIVITY_LABELS, WEEKDAYS = IT['activities'], IT['weekdays']
 FULL_ABSENCE = ('ferie', 'festivita', 'malattia', 'absence', 'permesso_full')
 PAGE_SIZES_CM = {'A4': (21.0, 29.7), 'Letter': (21.59, 27.94), 'Legal': (21.59, 35.56), 'A3': (29.7, 42.0)}
 
@@ -148,17 +141,17 @@ def _hours(m: int) -> str:
     return fmt_hours(m) if m else ''
 
 
-def _header(real: bool) -> list[Row]:
+def _header(real: bool, lab: dict = IT) -> list[Row]:
+    h = lab['head']
     pairs = ('MATTINO', 'POMERIGGIO') + (('SERA',) if real else ())
-    top = [Cell(HEAD['DATA'])] + [Cell(HEAD[p], span=2) for p in pairs] + _cells(HEAD['ORE'], HEAD['PERMESSI'],
-                                                                                 HEAD['LUOGO'])
-    sub = [Cell()] + _cells(HEAD['ENTRATA'], HEAD['USCITA']) * len(pairs) + _cells('', '', '')
+    top = [Cell(h['DATA'])] + [Cell(h[p], span=2) for p in pairs] + _cells(h['ORE'], h['PERMESSI'], h['LUOGO'])
+    sub = [Cell()] + _cells(h['ENTRATA'], h['USCITA']) * len(pairs) + _cells('', '', '')
     return [Row(top, 'header'), Row(sub, 'header')]
 
 
-def _total(ncols: int, ore_col: int, ore: int, permessi: int) -> Row:
+def _total(ncols: int, ore_col: int, ore: int, permessi: int, lab: dict = IT) -> Row:
     cells = [Cell() for _ in range(ncols)]
-    cells[4].text, cells[ore_col].text, cells[ore_col + 1].text = HEAD['TOT'], fmt_hours(ore), _hours(permessi)
+    cells[4].text, cells[ore_col].text, cells[ore_col + 1].text = lab['head']['TOT'], fmt_hours(ore), _hours(permessi)
     return Row(cells, 'plain')
 
 
@@ -173,16 +166,17 @@ def _merge_absence_blocks(rows: list[Row], span: int) -> None:
             head = c
 
 
-def contract_rows(views: list[DayView], schedule: Schedule, f: Formats = Formats()) -> list[Row]:
-    rows = _header(False)
+def contract_rows(views: list[DayView], schedule: Schedule, f: Formats = Formats(), lab: dict = IT) -> list[Row]:
+    rows = _header(False, lab)
+    kinds = lab['kind_labels']
     body = []
     for v in views:
-        date, luogo = f.d(v.date), v.luogo or ''
+        date, luogo = f.d(v.date), lab['places'].get(v.luogo, v.luogo or '')
         if v.kind in FULL_ABSENCE and v.kind != 'permesso_full':
-            body.append(Row([Cell(date), Cell(KIND_LABELS[v.kind], span=7)]))
+            body.append(Row([Cell(date), Cell(kinds[v.kind], span=7)]))
             continue
         if v.kind == 'permesso_full':
-            body.append(Row([Cell(date), Cell(KIND_LABELS[v.kind], span=5), Cell(_hours(v.permessi)), Cell(luogo)]))
+            body.append(Row([Cell(date), Cell(kinds[v.kind], span=5), Cell(_hours(v.permessi)), Cell(luogo)]))
             continue
         if v.kind != 'workday':
             body.append(Row(_cells(date, *[''] * 7)))
@@ -199,28 +193,30 @@ def contract_rows(views: list[DayView], schedule: Schedule, f: Formats = Formats
         body.append(Row(_cells(date, *pair(m, dash, f.t), *pair(a, dash, f.t), fmt_hours(v.figures.contract_ore),
                                _hours(v.permessi), luogo)))
     _merge_absence_blocks(body, 7)
-    return rows + body + [_total(8, 5, sum(v.figures.contract_ore for v in views), sum(v.permessi for v in views))]
+    return rows + body + [_total(8, 5, sum(v.figures.contract_ore for v in views), sum(v.permessi for v in views),
+                                 lab)]
 
 
-def real_rows(views: list[DayView], schedule: Schedule, f: Formats = Formats()) -> list[Row]:
-    rows = _header(True)
+def real_rows(views: list[DayView], schedule: Schedule, f: Formats = Formats(), lab: dict = IT) -> list[Row]:
+    rows = _header(True, lab)
+    kinds = lab['kind_labels']
     body = []
     for v in views:
-        date, luogo = f.d(v.date), v.luogo or ''
+        date, luogo = f.d(v.date), lab['places'].get(v.luogo, v.luogo or '')
         worked = [] if v.future else v.worked
         if v.kind in FULL_ABSENCE and not worked:
             if v.kind == 'permesso_full':
-                body.append(Row([Cell(date), Cell(KIND_LABELS[v.kind], span=7), Cell(_hours(v.permessi)),
+                body.append(Row([Cell(date), Cell(kinds[v.kind], span=7), Cell(_hours(v.permessi)),
                                  Cell(luogo)]))
             else:
-                body.append(Row([Cell(date), Cell(KIND_LABELS[v.kind], span=9)]))
+                body.append(Row([Cell(date), Cell(kinds[v.kind], span=9)]))
             continue
         if v.future:
             body.append(Row(_cells(date, *[''] * 9)))
             continue
         ore, perm = _hours(total(worked)), _hours(v.permessi)
         if v.kind in FULL_ABSENCE:  # absence with some work: label over MATTINO..POMERIGGIO, work in SERA
-            body.append(Row([Cell(date), Cell(KIND_LABELS[v.kind], span=4), *_cells(*pair(worked, t=f.t), ore, perm,
+            body.append(Row([Cell(date), Cell(kinds[v.kind], span=4), *_cells(*pair(worked, t=f.t), ore, perm,
                                                                                    luogo)]))
             continue
         ref = schedule_intervals(schedule.standard(v.date) or schedule.reference())
@@ -229,7 +225,7 @@ def real_rows(views: list[DayView], schedule: Schedule, f: Formats = Formats()) 
         body.append(Row(_cells(date, *pair(m, dash, f.t), *pair(a, dash, f.t), *pair(e, t=f.t), ore, perm, luogo)))
     _merge_absence_blocks(body, 9)
     past = [v for v in views if not v.future]
-    return rows + body + [_total(10, 7, sum(total(v.worked) for v in past), sum(v.permessi for v in views))]
+    return rows + body + [_total(10, 7, sum(total(v.worked) for v in past), sum(v.permessi for v in views), lab)]
 
 
 # --- Detail document rows (plan §6.4) ----------------------------------------------------------------------
@@ -257,7 +253,7 @@ def _evidence(ev: str | None) -> str:
     return str(data.get('quote', data) if isinstance(data, dict) else data)[:80]
 
 
-def detail_rows(v: DayView, schedule: Schedule) -> list[DetailRow]:
+def detail_rows(v: DayView, schedule: Schedule, lab: dict = IT) -> list[DetailRow]:
     """Out-of-schedule pieces (+), schedule gaps (-), permessi (+): they always sum to the day's extra."""
     has_contract = v.kind in CONTRACT_KINDS
     std = intervals_of(schedule.standard(v.date)) if has_contract else []
@@ -265,17 +261,17 @@ def detail_rows(v: DayView, schedule: Schedule) -> list[DetailRow]:
     for s in sorted(v.segments, key=lambda s: to_interval(s.start, s.end)):
         iv = intervals_of([(s.start, s.end)])
         for a, b in subtract(subtract(iv, std), covered):
-            rows.append(DetailRow(hhmm(a), hhmm(b), b - a, ACTIVITY_LABELS.get(s.activity, s.activity), s.note or '',
+            rows.append(DetailRow(hhmm(a), hhmm(b), b - a, lab['activities'].get(s.activity, s.activity), s.note or '',
                                   s.note_private, s.source, _evidence(s.evidence)))
         covered = union(covered + iv)
     if has_contract:
         for a, b in subtract(std, v.worked):
-            label = 'Ritardo' if a == std[0][0] else 'Uscita anticipata' if b == std[-1][1] else 'Non lavorato'
+            label = lab['late'] if a == std[0][0] else lab['early'] if b == std[-1][1] else lab['not_worked']
             rows.append(DetailRow(hhmm(a), hhmm(b), -(b - a), label, kind='shortfall'))
         if v.permessi:
-            rows.append(DetailRow('', '', v.permessi, 'Permesso', kind='permesso'))
+            rows.append(DetailRow('', '', v.permessi, lab['leave'], kind='permesso'))
         if diff := total(std) - v.figures.contract:
-            rows.append(DetailRow('', '', diff, 'Differenza orario reale/contratto', kind='schedule_diff'))
+            rows.append(DetailRow('', '', diff, lab['schedule_diff'], kind='schedule_diff'))
     return sorted(rows, key=lambda r: (r.start == '', r.start))
 
 
@@ -381,7 +377,7 @@ def render_pattern(conn, pattern: str, year: int, month: int, suffix: str = '') 
     surname, name = get_setting(conn, 'user.surname'), get_setting(conn, 'user.first_name')
     if '{SURNAME}' in pattern and not surname:
         raise ValueError('set your surname in the settings (user.surname) before exporting')
-    month_name = MONTHS[month - 1]
+    month_name = labels(conn)['months'][month - 1]
     try:
         return pattern.format_map({'SURNAME': surname, 'NAME': name, 'Month': month_name, 'Mmm': month_name[:3],
                                    'yy': f'{year % 100:02d}', 'yyyy': str(year), 'suffix': suffix})
@@ -404,14 +400,14 @@ def month_context(conn, year: int, month: int, now: dt.date | None = None) -> Co
 def build_contract(conn, year: int, month: int, now: dt.date | None = None):
     ctx, f = month_context(conn, year, month, now), _fmt(conn)
     d = new_document(f, render_pattern(conn, get_setting(conn, 'doc.title_pattern'), year, month))
-    add_table(d, contract_rows(ctx.views, ctx.schedule, formats(conn)), f['col_weights.contract_ore'], f)
+    add_table(d, contract_rows(ctx.views, ctx.schedule, formats(conn), labels(conn)), f['col_weights.contract'], f)
     return d
 
 
 def build_real(conn, year: int, month: int, now: dt.date | None = None):
     ctx, f = month_context(conn, year, month, now), _fmt(conn)
     d = new_document(f, render_pattern(conn, get_setting(conn, 'doc.title_pattern'), year, month))
-    add_table(d, real_rows(ctx.views, ctx.schedule, formats(conn)), f['col_weights.real'], f)
+    add_table(d, real_rows(ctx.views, ctx.schedule, formats(conn), labels(conn)), f['col_weights.real'], f)
     return d
 
 
@@ -420,24 +416,24 @@ def build_detail(conn, year: int, month: int, variant: str = 'employer', now: dt
     if variant not in ('employer', 'internal'):
         raise ValueError(f'unknown variant {variant!r}')
     internal = variant == 'internal'
-    ctx, f, fm = month_context(conn, year, month, now), _fmt(conn), formats(conn)
+    ctx, f, fm, lab = month_context(conn, year, month, now), _fmt(conn), formats(conn), labels(conn)
     title = render_pattern(conn, get_setting(conn, 'doc.detail_title_pattern'), year, month)
-    d = new_document(f, title + (' — uso interno' if internal else ''))
-    head = ['Dalle', 'Alle', 'Durata', 'Tipo attività', 'Note'] + (['Fonte', 'Evidenza'] if internal else [])
+    d = new_document(f, title + (f" — {lab['internal']}" if internal else ''))
+    head = lab['detail_head'][:5] + (lab['detail_head'][5:] if internal else [])
     weights = [1, 1, 1.4, 2, 4] + ([1.5, 3] if internal else [])
     all_days = get_setting(conn, 'doc.detail.all_days')
     by_activity, by_source, month_extra = {}, {}, 0
     for v in ctx.views:
         if v.future:
             continue
-        rows = detail_rows(v, ctx.schedule)
+        rows = detail_rows(v, ctx.schedule, lab)
         if not (any(r.kind == 'work' for r in rows) or v.figures.extra or all_days):
             continue
         month_extra += v.figures.extra
         names = ' — '.join(ctx.schedule.shown_variations(v.date))
-        heading = (f'{fm.d(v.date)} ({WEEKDAYS[v.date.weekday()]}) — extra '
-                   f'{fmt_hours(v.figures.extra, signed=True)} (Reale − Contratto) — {KIND_NAMES[v.kind]}'
-                   + (f' / {v.luogo}' if v.luogo else '') + (f' — {names}' if names else ''))
+        heading = (f'{fm.d(v.date)} ({lab['weekdays'][v.date.weekday()]}) — {lab['extra']} '
+                   f'{fmt_hours(v.figures.extra, signed=True)} ({lab['real_minus_contract']}) — {lab['kind_names'][v.kind]}'
+                   + (f" / {lab['places'].get(v.luogo, v.luogo)}" if v.luogo else '') + (f' — {names}' if names else ''))
         d.add_paragraph(heading, style='Heading 2')
         table_rows = [Row(_cells(*head), 'header')]
         for r in rows:
@@ -445,19 +441,19 @@ def build_detail(conn, year: int, month: int, variant: str = 'employer', now: dt
             cells = [r.start and fm.t(r.start), r.end and fm.t(r.end), fmt_hours(r.minutes, signed=True),
                      r.activity, note]
             table_rows.append(Row(_cells(*cells, *([r.source, r.evidence] if internal else [])), 'plain'))
-            key = r.activity if r.kind == 'work' else {'shortfall': 'Ritardi / uscite anticipate',
-                                                       'permesso': 'Permessi'}.get(r.kind, r.activity)
+            key = r.activity if r.kind == 'work' else {'shortfall': lab['shortfall_group'],
+                                                       'permesso': lab['leave_group']}.get(r.kind, r.activity)
             by_activity[key] = by_activity.get(key, 0) + r.minutes
             if r.kind == 'work':
                 by_source[r.source] = by_source.get(r.source, 0) + r.minutes
         add_table(d, table_rows, weights, f)
-    d.add_paragraph('Riepilogo del mese', style='Heading 2')
-    summary = [Row(_cells('Tipo', 'Totale'), 'header')]
+    d.add_paragraph(lab['summary'], style='Heading 2')
+    summary = [Row(_cells(lab['type'], lab['total']), 'header')]
     summary += [Row(_cells(k, fmt_hours(m, signed=True)), 'plain') for k, m in by_activity.items()]
-    summary.append(Row(_cells('Totale extra (Reale − Contratto)', fmt_hours(month_extra, signed=True)), 'plain'))
+    summary.append(Row(_cells(lab['total_extra'], fmt_hours(month_extra, signed=True)), 'plain'))
     add_table(d, summary, [3, 1], f)
     if internal and by_source:
-        d.add_paragraph('Per fonte', style='Heading 2')
-        add_table(d, [Row(_cells('Fonte', 'Totale'), 'header')] +
+        d.add_paragraph(lab['by_source'], style='Heading 2')
+        add_table(d, [Row(_cells(lab['source'], lab['total']), 'header')] +
                   [Row(_cells(k, fmt_hours(m, signed=True)), 'plain') for k, m in by_source.items()], [3, 1], f)
     return d

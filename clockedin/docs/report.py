@@ -4,14 +4,13 @@ import datetime as dt
 from dataclasses import dataclass
 
 from clockedin.db import today
+from clockedin.docs.labels import LABELS, labels
 from clockedin.fmt import Formats
 from clockedin.model import fmt_hours
 from clockedin.rules import COUNTED_STATUSES, Calendar, Schedule, day_figures, default_kind, load_schedule
 
-# shortcut: Italian labels only; the document-language table comes with i18n (milestone 11)
-MONTHS = ['Gennaio', 'Febbraio', 'Marzo', 'Aprile', 'Maggio', 'Giugno', 'Luglio', 'Agosto', 'Settembre',
-          'Ottobre', 'Novembre', 'Dicembre']
-HEADER = ['Mese', 'Contratto', 'Lavorate', 'Permessi', 'Extra', 'Netto']
+MONTHS = LABELS['it']['months']  # Italian defaults for callers without a connection
+HEADER = LABELS['it']['report_head']
 
 
 @dataclass
@@ -52,7 +51,7 @@ def month_row(conn, year: int, month: int, *, schedule: Schedule | None = None, 
                           f'{COUNTED_STATUSES} AND "end" IS NOT NULL', rng):
         segs.setdefault(s['date'], []).append((s['start'], s['end']))
 
-    row = ReportRow(MONTHS[month - 1], to_date=last if last < month_end else None)
+    row = ReportRow(labels(conn)['months'][month - 1], to_date=last if last < month_end else None)
     date = first
     while date <= last:
         key = date.isoformat()
@@ -67,22 +66,24 @@ def month_row(conn, year: int, month: int, *, schedule: Schedule | None = None, 
 def year_report(conn, year: int, now: dt.date | None = None) -> list[ReportRow]:
     schedule, calendar = load_schedule(conn), Calendar.from_settings(conn)
     rows = [r for m in range(1, 13) if (r := month_row(conn, year, m, schedule=schedule, calendar=calendar, now=now))]
-    total = ReportRow('Totale')
+    total = ReportRow(labels(conn)['total'])
     for r in rows:
         total.add(r)
     return rows + [total]
 
 
-def to_markdown(rows: list[ReportRow], f: Formats = Formats()) -> str:
+def to_markdown(rows: list[ReportRow], f: Formats = Formats(), lab: dict = LABELS['it']) -> str:
     """Table in the fixed column order; the last row is the total (bold). Netto != Extra months are explained."""
     def cells(r: ReportRow) -> list[str]:
-        label = r.label + (f' (al {f.d_short(r.to_date)})' if r.to_date else '')
+        label = r.label + (f" ({lab['to_date']} {f.d_short(r.to_date)})" if r.to_date else '')
         return [label, fmt_hours(r.contratto), fmt_hours(r.lavorate), fmt_hours(r.permessi),
                 fmt_hours(r.extra, signed=True), fmt_hours(r.netto, signed=True)]
 
-    lines = ['| ' + ' | '.join(HEADER) + ' |', '|' + '---|' * len(HEADER)]
+    head = lab['report_head']
+    lines = ['| ' + ' | '.join(head) + ' |', '|' + '---|' * len(head)]
     lines += ['| ' + ' | '.join(cells(r)) + ' |' for r in rows[:-1]]
     lines.append('| ' + ' | '.join(f'**{c}**' for c in cells(rows[-1])) + ' |')
-    notes = [f'- {r.label}: Netto {fmt_hours(r.netto, signed=True)} ≠ Extra {fmt_hours(r.extra, signed=True)} '
-             f'(permessi su giorni senza contratto o oltre le ore di contratto)' for r in rows[:-1] if r.netto != r.extra]
+    notes = ['- ' + r.label + ': ' + lab['report_note'].format(netto=fmt_hours(r.netto, signed=True),
+                                                             extra=fmt_hours(r.extra, signed=True))
+             for r in rows[:-1] if r.netto != r.extra]
     return '\n'.join(lines + ([''] + notes if notes else [])) + '\n'

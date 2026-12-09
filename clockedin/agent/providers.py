@@ -14,13 +14,14 @@ import urllib.request
 from collections.abc import Callable
 from pathlib import Path
 
+from clockedin.i18n import N_
 from clockedin.db import get_setting
 
 KEYRING_SERVICE = 'cLockedIn'
 KEYRING_USER = 'agent.api_key'
-CLIS = {'claude': 'Claude Code CLI', 'codex': 'Codex CLI', 'gemini': 'Gemini CLI'}
+CLIS = {'claude': N_('Claude Code CLI'), 'codex': N_('Codex CLI'), 'gemini': N_('Gemini CLI')}
 HTTP = 'http'
-LABELS = {**CLIS, HTTP: 'OpenAI-compatible endpoint'}
+LABELS = {**CLIS, HTTP: N_('OpenAI-compatible endpoint')}
 
 
 class ProviderError(RuntimeError):

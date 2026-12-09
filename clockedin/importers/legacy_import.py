@@ -10,6 +10,7 @@ from pathlib import Path
 
 from clockedin import db
 from clockedin.importers.legacy_docx import LegacySheet
+from clockedin.importers.table_import import place
 from clockedin.model import to_min, total
 from clockedin.rules import Calendar, Schedule, Times, default_kind, intervals_of
 
@@ -17,7 +18,8 @@ LABEL_KINDS = {'FERIE': 'ferie', 'FESTIVITA': 'festivita', 'FESTIVO': 'festivita
                'PERMESSI': 'permesso_full', 'PERMESSO': 'permesso_full',
                'HOLIDAY': 'ferie', 'HOLIDAYS': 'ferie', 'VACATION': 'ferie', 'ANNUAL LEAVE': 'ferie',
                'PUBLIC HOLIDAY': 'festivita', 'BANK HOLIDAY': 'festivita', 'SICK': 'malattia',
-               'SICK LEAVE': 'malattia', 'ILLNESS': 'malattia', 'LEAVE': 'permesso_full', 'PERMIT': 'permesso_full'}
+               'SICK LEAVE': 'malattia', 'ILLNESS': 'malattia', 'LEAVE': 'permesso_full', 'PERMIT': 'permesso_full',
+               'ASSENZA': 'absence', 'ABSENCE': 'absence'}
 
 
 @dataclass
@@ -105,7 +107,8 @@ def _plan_row(r, name, schedule, calendar, cutoff, flags) -> DayPlan:
                           f'times kept', delta=worked - r.ore_min))
     if r.date >= cutoff:
         segs = []
-    return DayPlan(r.date, kind, r.luogo, permessi, segs, r.note)
+    luogo = place(r.luogo) if r.luogo else None  # 'In sede' / 'Remoto' whatever the document language
+    return DayPlan(r.date, kind, luogo, permessi, segs, r.note)
 
 
 def save(conn, prepared: Prepared, cutoff: dt.date) -> None:

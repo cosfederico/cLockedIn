@@ -14,6 +14,7 @@ from clockedin.db import today
 from clockedin.db import get_setting, set_setting
 from clockedin.importers import common
 from clockedin.fmt import formats
+from clockedin.i18n import N_
 from clockedin.ui.calendar_view import WeekView
 from clockedin.ui.day_panel import DayPanel
 from clockedin.ui.review import EvidenceImportDialog, ReviewDialog
@@ -21,9 +22,10 @@ from clockedin.ui.dialogs import (AbsenceDialog, AutofillDialog, ExportDialog, I
                                   ReportDialog, SegmentDialog, SettingsDialog)
 from clockedin.ui.month_model import PLACE_COL, PLACES, SLOT_COLS, MonthModel, tr
 from clockedin.ui.widgets import TimeEdit, fit_columns
+from clockedin.ui.translator import tr_error
 
-MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October',
-          'November', 'December']
+MONTHS = [N_('January'), N_('February'), N_('March'), N_('April'), N_('May'), N_('June'), N_('July'), N_('August'), N_('September'), N_('October'),
+          N_('November'), N_('December')]
 
 
 class TimeDelegate(QStyledItemDelegate):
@@ -40,7 +42,7 @@ class TimeDelegate(QStyledItemDelegate):
         try:
             model.setData(index, editor.value(), Qt.EditRole)
         except ValueError as e:
-            model.error.emit(str(e))
+            model.error.emit(tr_error(e))
 
 
 class PlaceDelegate(QStyledItemDelegate):
@@ -362,7 +364,7 @@ class MainWindow(QMainWindow):
         try:
             d = EvidenceImportDialog(self.conn, kind, path, self.model.schedule, self.model.calendar, parent=self)
         except (ValueError, OSError) as e:
-            QMessageBox.warning(self, self.tr('Import'), str(e))
+            QMessageBox.warning(self, self.tr('Import'), tr_error(e))
             return
         if d.exec():
             self._after(True)
@@ -381,7 +383,7 @@ class MainWindow(QMainWindow):
         try:
             d = ChatImportDialog(self.conn, path, self.model.schedule, self.model.calendar, parent=self)
         except (ValueError, OSError) as e:
-            QMessageBox.warning(self, self.tr('Chat'), str(e))
+            QMessageBox.warning(self, self.tr('Chat'), tr_error(e))
             return
         if d.exec():
             self._after(True)
@@ -420,6 +422,6 @@ class MainWindow(QMainWindow):
         try:
             path = db.backup(self.conn, self.backup_dir)
         except OSError as e:
-            QMessageBox.warning(self, self.tr('Backup'), str(e))
+            QMessageBox.warning(self, self.tr('Backup'), tr_error(e))
             return
         self.statusBar().showMessage(self.tr('Backup saved: ') + str(path), 8000)

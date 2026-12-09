@@ -14,6 +14,7 @@ from clockedin.db import get_setting, set_setting, today
 from clockedin.fmt import formats
 from clockedin.importers import common
 from clockedin.ui.dialogs import date_field, qdate
+from clockedin.ui.translator import tr_error
 
 
 class ChatImportDialog(QDialog):
@@ -46,7 +47,7 @@ class ChatImportDialog(QDialog):
         form.addRow(self.tr('To'), self.last)
         self.provider = QComboBox()
         for name in providers.detect():
-            self.provider.addItem(providers.LABELS[name], name)
+            self.provider.addItem(self.tr(providers.LABELS[name]), name)
         self.provider.setCurrentIndex(max(0, self.provider.findData(get_setting(conn, 'agent.provider'))))
         form.addRow(self.tr('Analyse with'), self.provider)
         self.summary = QLabel()
@@ -79,7 +80,7 @@ class ChatImportDialog(QDialog):
         if key in approved:
             return True
         where = (self.tr('the endpoint {url}').format(url=get_setting(self.conn, 'agent.base_url'))
-                 if provider == providers.HTTP else providers.LABELS[provider])
+                 if provider == providers.HTTP else self.tr(providers.LABELS[provider]))
         answer = QMessageBox.question(self, self.windowTitle(), self.tr(
             'About {kb} KB of this chat, including other people\'s messages, will be sent to {where}.\n\n'
             'For an analysis that stays on this computer, use a local OpenAI-compatible server (e.g. Ollama) '
@@ -100,7 +101,7 @@ class ChatImportDialog(QDialog):
         try:
             fn = providers.make(self.conn, provider, self.cancel)
         except providers.ProviderError as e:
-            QMessageBox.warning(self, self.windowTitle(), str(e))
+            QMessageBox.warning(self, self.windowTitle(), tr_error(e))
             return
         prompt, first, last = run.prompt_text(self.conn, self.schedule), self.first.value(), self.last.value()
         parallel = get_setting(self.conn, 'agent.parallel')
@@ -144,7 +145,7 @@ class ChatImportDialog(QDialog):
                 {'from': self.first.value().isoformat(), 'to': self.last.value().isoformat(),
                  'me': self.me.currentData(), 'errors': errors}, today(self.conn))
         except (ValueError, OSError) as e:
-            QMessageBox.warning(self, self.windowTitle(), self.tr('Nothing was saved:') + f'\n{e}')
+            QMessageBox.warning(self, self.windowTitle(), self.tr('Nothing was saved:') + f'\n{tr_error(e)}')
             return
         if errors:
             QMessageBox.warning(self, self.windowTitle(), self.tr('Some parts could not be analysed:') + '\n' +

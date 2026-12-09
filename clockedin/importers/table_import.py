@@ -12,14 +12,15 @@ from pathlib import Path
 import docx
 from docx.oxml.ns import qn
 
+from clockedin.i18n import N_
 from clockedin.db import get_setting, set_setting
 from clockedin.importers.legacy_docx import LegacyRow, LegacySheet, _pair_intervals, _span, _text, _vmerge
 from clockedin.model import parse_hours
 
 FIELDS = ('date', 'in1', 'out1', 'in2', 'out2', 'in3', 'out3', 'hours', 'leave', 'place', 'note', 'label')
-FIELD_LABELS = {'date': 'Date', 'in1': 'In 1', 'out1': 'Out 1', 'in2': 'In 2', 'out2': 'Out 2', 'in3': 'In 3',
-                'out3': 'Out 3', 'hours': 'Hours', 'leave': 'Leave', 'place': 'Place', 'note': 'Note',
-                'label': 'Absence'}
+FIELD_LABELS = {'date': N_('Date'), 'in1': N_('In 1'), 'out1': N_('Out 1'), 'in2': N_('In 2'), 'out2': N_('Out 2'), 'in3': N_('In 3'),
+                'out3': N_('Out 3'), 'hours': N_('Hours'), 'leave': N_('Leave'), 'place': N_('Place'), 'note': N_('Note'),
+                'label': N_('Absence')}
 DATE_ORDERS = ('DMY', 'MDY', 'YMD')
 OFFICE_WORDS = ('sede', 'ufficio', 'office', 'onsite', 'on site', 'presenza')
 REMOTE_WORDS = ('remot', 'home', 'casa', 'smart', 'telelavoro', 'wfh')

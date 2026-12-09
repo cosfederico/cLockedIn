@@ -16,6 +16,7 @@ from clockedin.db import get_setting, today, transaction
 from clockedin.docs import build_docx as b
 from clockedin.docs.pdf import find_soffice, to_pdf
 from clockedin.docs.report import month_row, to_markdown, year_report
+from clockedin.docs.labels import labels
 from clockedin.fmt import formats
 
 FOLDERS = {'contratto': 'Contratto', 'reale': 'Reale', 'dettaglio': 'Dettaglio'}
@@ -177,7 +178,7 @@ def export_report(conn, year: int, now: dt.date | None = None) -> Path:
     final = folder / f'Report_{year}.md'
     with tempfile.TemporaryDirectory(dir=folder, prefix='.tmp-') as tmp:
         produced = Path(tmp) / final.name
-        produced.write_text(f'# Report {year}\n\n' + to_markdown(rows, formats(conn)), encoding='utf-8')
+        produced.write_text(f'# Report {year}\n\n' + to_markdown(rows, formats(conn), labels(conn)), encoding='utf-8')
         _place(conn, produced, final, docs / 'Storico', year=year, month=None, kind='report', variant=None,
                format='md')
     return final

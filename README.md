@@ -21,7 +21,7 @@ all settings. No personal data is shipped or stored in this repository.
 | 8 | Calendar view | Done |
 | 9 | Archive browser and search | Done |
 | 10 | Generic `.docx`/`.xlsx` import with column mapping | Done |
-| 11 | i18n | – |
+| 11 | i18n | Done |
 | 12 | Packaging | – |
 
 ## Setup
@@ -229,6 +229,22 @@ a preview where you confirm or change it, with the date order. The mapping can b
 then applied automatically to files with the same header. Excel dates, times, durations and numbers are read as
 such; time cells may also hold an absence ("Holiday", "Sick", "Ferie"…). The mapped rows go through the same rules,
 flags and preview as the known layouts. (`clockedin/importers/table_import.py`, `clockedin/ui/mapping_dialog.py`)
+
+## Stage 11: languages
+
+Two independent settings (*Settings → General*):
+
+- **App language**: English (default) or Italiano, after a restart. UI strings go through `tr()` and are translated
+  from `clockedin/translations/<lang>.json`; Qt's own dialogs and buttons use Qt's translations. Strings kept in
+  lists are marked with `N_()`. `clockedin/i18n.py` extracts every translatable string, and a test fails if one
+  has no translation (or a translation is unused, or its `{placeholders}` differ). To add a language, add
+  `translations/<code>.json` and the code to `APP_LANGUAGES`.
+- **Document language**: Italiano (default) or English, for the Contract / Real / Detail documents and the report:
+  headers, absence labels, activities, place, weekdays, month names (also in titles and file names) —
+  `clockedin/docs/labels.py`. Documents exported in English import back like the Italian ones.
+
+Error messages from the core are shown translated when they are fixed text; messages that include values
+(dates, file names) stay in English.
 
 ## Tests
 

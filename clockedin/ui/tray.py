@@ -14,7 +14,9 @@ from clockedin import day_edit as de
 from clockedin.db import get_setting
 from clockedin.docs.build_docx import hhmm
 from clockedin.fmt import formats
+from clockedin.ui.month_model import weekday
 from clockedin.ui.widgets import TimeEdit
+from clockedin.ui.translator import tr_error
 
 
 def app_icon() -> QIcon:
@@ -71,7 +73,7 @@ class QuickEntryDialog(QDialog):
             setter = de.set_arrival if self.kind == 'arrival' else de.set_departure
             setter(self.conn, self.day, self.time.value(), load_schedule(self.conn), self.day)
         except ValueError as e:
-            QMessageBox.warning(self, self.windowTitle(), str(e))
+            QMessageBox.warning(self, self.windowTitle(), tr_error(e))
             return
         self.choice = 'saved'
         super().accept()
@@ -90,7 +92,7 @@ class MissingDialog(QDialog):
         lay.addWidget(QLabel(self.tr('These working days are incomplete:')))
         listing = QListWidget()
         for d, what in missing:
-            listing.addItem(f'{d:%a} {fm.d(d)} — ' + (self.tr('departure missing') if what == 'departure'
+            listing.addItem(f'{weekday(d)} {fm.d(d)} — ' + (self.tr('departure missing') if what == 'departure'
                                                        else self.tr('no times')))
         lay.addWidget(listing)
         buttons = QDialogButtonBox()
@@ -257,7 +259,7 @@ class Controller(QObject):
             try:
                 autostart.set_enabled(bool(get_setting(self.conn, 'autostart')))
             except OSError as e:
-                self.win.show_error(self.tr('Could not change the Windows startup setting: ') + str(e))
+                self.win.show_error(self.tr('Could not change the Windows startup setting: ') + tr_error(e))
 
     # --- reminders -----------------------------------------------------------------------------------------
     def tick(self):
@@ -338,7 +340,7 @@ class Controller(QObject):
     def _position_done(self, result):
         self.geo_busy = False
         if isinstance(result, location.LocationUnavailable):
-            self.win.show_error(str(result))
+            self.win.show_error(tr_error(result))
             return
         office = (get_setting(self.conn, 'office.lat'), get_setting(self.conn, 'office.lon'))
         if bg.record_position(self.conn, self.clock(), location.distance_m(*result, *office), *self.ctx):

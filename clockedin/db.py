@@ -147,6 +147,8 @@ DEFAULT_SETTINGS = {
     'holidays.country': 'IT',
     'holidays.custom': [],  # [{"date": "YYYY-MM-DD" or "MM-DD" (yearly), "label": "..."}]
     'schedule.active_template_id': None,
+    'app.language': 'en',  # user interface: 'en' or 'it' (applies at the next start)
+    'doc.language': 'it',  # generated documents and reports: 'it' or 'en'
     'display.date_format': 'dd/MM/yyyy',  # app and documents; see clockedin.fmt.DATE_FORMATS
     'display.time_format': '24h',  # '24h' or '12h' (AM/PM)
     'user.first_name': '',
@@ -171,7 +173,7 @@ DEFAULT_SETTINGS = {
     'doc.format.align': ['center', 'center'],  # horizontal, vertical
     'doc.format.row_height_cm': 0.8,
     'doc.format.table_style': 'Table Grid',
-    'doc.format.col_weights.contract_ore': [1388] * 7 + [1580],
+    'doc.format.col_weights.contract': [1388] * 7 + [1580],
     'doc.format.col_weights.real': [1388] + [1084] * 8 + [1234],
     'doc.format.fixed_layout': True,
     # background behaviour (plan §8)

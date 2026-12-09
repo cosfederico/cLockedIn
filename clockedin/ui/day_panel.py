@@ -13,6 +13,7 @@ from clockedin.docs.build_docx import schedule_intervals
 from clockedin.fmt import formats
 from clockedin.model import DAY, to_interval, to_min
 from clockedin.ui.dialogs import ACTIVITIES, SegmentDialog
+from clockedin.ui.month_model import weekday
 
 ACTIVITY_COLORS = {'office': QColor(70, 130, 180), 'remote': QColor(60, 160, 110), 'phone_call': QColor(220, 140, 40),
                    'in_person_meeting': QColor(150, 90, 170), 'online_meeting': QColor(200, 80, 120)}
@@ -89,7 +90,7 @@ class DayPanel(QWidget):
         self.segments = list(self.conn.execute('SELECT * FROM segment WHERE date = ? ORDER BY start',
                                                (date.isoformat(),)))
         fm = formats(self.conn)
-        self.title.setText(f'<b>{date:%A} {fm.d(date)}</b><br>{summary}')
+        self.title.setText(f'<b>{weekday(date, long=True)} {fm.d(date)}</b><br>{summary}')
         self.table.setRowCount(len(self.segments))
         for i, s in enumerate(self.segments):
             note = (s['note'] or '') + (' 🔒' if s['note_private'] else '')

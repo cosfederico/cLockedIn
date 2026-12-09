@@ -17,7 +17,10 @@ from docx.oxml.ns import qn
 from clockedin.model import fmt_hours, parse_hours
 
 HEADER_ALIASES = {'DATA': 'DATA', 'MATTINO': 'MATTINO', 'MATTINA': 'MATTINO', 'POMERIGGIO': 'POMERIGGIO',
-                  'SERA': 'SERA', 'ORE': 'ORE', 'PERMESSI': 'PERMESSI', 'FERIE': 'FERIE', 'LUOGO': 'LUOGO'}
+                  'SERA': 'SERA', 'ORE': 'ORE', 'PERMESSI': 'PERMESSI', 'FERIE': 'FERIE', 'LUOGO': 'LUOGO',
+                  # the app's own documents in English
+                  'DATE': 'DATA', 'MORNING': 'MATTINO', 'AFTERNOON': 'POMERIGGIO', 'EVENING': 'SERA',
+                  'HOURS': 'ORE', 'LEAVE': 'PERMESSI', 'PLACE': 'LUOGO'}
 PAIRS = ('MATTINO', 'POMERIGGIO', 'SERA')  # each spans two grid columns: ENTRATA, USCITA
 
 _DATE = re.compile(r'(\d\d)/(\d\d)/(\d{4})')

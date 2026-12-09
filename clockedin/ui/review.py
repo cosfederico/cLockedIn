@@ -7,16 +7,18 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (QCheckBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout, QHeaderView, QLabel,
                                QMessageBox, QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
 
+from clockedin.i18n import N_
 from clockedin.db import today
 from clockedin.fmt import formats
 from clockedin.importers import calls, common, timeline
 from clockedin.ui.dialogs import ACTIVITIES, SegmentDialog, date_field, qdate
 from clockedin.ui.widgets import fit_columns
+from clockedin.ui.translator import tr_error
 
 
 class EvidenceImportDialog(QDialog):
     """Read a call log or a Timeline export, choose the period, save what it finds as proposals."""
-    KINDS = {'calls': 'Phone calls', 'timeline': 'Google Timeline'}
+    KINDS = {'calls': N_('Phone calls'), 'timeline': N_('Google Timeline')}
 
     def __init__(self, conn, kind: str, path: str, schedule, calendar, parent=None):
         super().__init__(parent)
@@ -74,7 +76,7 @@ class EvidenceImportDialog(QDialog):
                 timeline.apply_places(self.conn, {d: p for d, p in self.places.items() if self._in_range(d)},
                                       self.schedule, self.calendar, today(self.conn))
         except (ValueError, OSError) as e:
-            QMessageBox.warning(self, self.windowTitle(), self.tr('Nothing was imported:') + f'\n{e}')
+            QMessageBox.warning(self, self.windowTitle(), self.tr('Nothing was imported:') + f'\n{tr_error(e)}')
             return
         super().accept()
 

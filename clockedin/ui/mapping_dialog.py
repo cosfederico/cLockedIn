@@ -6,6 +6,7 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, 
 
 from clockedin.importers import table_import as ti
 from clockedin.importers.legacy_docx import read_sheet
+from clockedin.ui.translator import tr_error
 
 PREVIEW_ROWS = 15
 
@@ -74,7 +75,7 @@ class MappingDialog(QDialog):
         try:
             self.sheet = ti.to_sheet(self.rows, m, self.path.name)
         except ValueError as e:
-            QMessageBox.warning(self, self.windowTitle(), str(e))
+            QMessageBox.warning(self, self.windowTitle(), tr_error(e))
             return
         self.mapping = m
         if self.save.isChecked() and self.name.text().strip():

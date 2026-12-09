@@ -11,16 +11,19 @@ from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QFileDialog, QHBox
                                QLineEdit, QMessageBox, QPushButton, QSpinBox, QTableWidget, QTableWidgetItem,
                                QTabWidget, QVBoxLayout, QWidget)
 
+from clockedin.i18n import N_
 from clockedin.archive import history, index, store
 from clockedin.db import today
-from clockedin.docs.build_docx import ACTIVITY_LABELS
+from clockedin.docs.labels import labels
 from clockedin.docs.pdf import PdfUnavailable
 from clockedin.fmt import formats
 from clockedin.model import fmt_hours
 from clockedin.ui.dialogs import date_field
 from clockedin.ui.widgets import fit_columns
+from clockedin.ui.translator import tr_error
 
-STATUS = {'bozza': 'draft', 'definitivo': 'final', 'inviato': 'sent', 'superato': 'superseded'}
+HIT_KINDS = {'segment': N_('Time'), 'day': N_('Day'), 'message': N_('Chat'), 'document': N_('Document')}
+STATUS = {'bozza': N_('draft'), 'definitivo': N_('final'), 'inviato': N_('sent'), 'superato': N_('superseded')}
 
 
 def make_table(headers: list[str]) -> QTableWidget:
@@ -192,7 +195,7 @@ class ArchiveDialog(QDialog):
         try:
             store.export(self.conn, d['kind'], d['year'], d['month'], d['format'], d['variant'] or 'employer')
         except (ValueError, PdfUnavailable, OSError, LookupError) as e:
-            QMessageBox.warning(self, self.windowTitle(), str(e))
+            QMessageBox.warning(self, self.windowTitle(), tr_error(e))
         self.reload()
 
     def doc_restore_file(self):
@@ -202,7 +205,7 @@ class ArchiveDialog(QDialog):
         try:
             store.restore_file(self.conn, d['id'])
         except (ValueError, OSError) as e:
-            QMessageBox.warning(self, self.windowTitle(), str(e))
+            QMessageBox.warning(self, self.windowTitle(), tr_error(e))
         self.reload()
 
     def doc_restore_data(self):
@@ -234,7 +237,7 @@ class ArchiveDialog(QDialog):
             try:
                 store.add_external(self.conn, Path(p), self.year.value(), month or None, sent)
             except (ValueError, OSError) as e:
-                QMessageBox.warning(self, self.windowTitle(), str(e))
+                QMessageBox.warning(self, self.windowTitle(), tr_error(e))
         self.reload()
 
     def check(self):
@@ -260,7 +263,7 @@ class ArchiveDialog(QDialog):
         self.x_first, self.x_last, row = self._range(lay, self.load_extra)
         self.x_activity = QComboBox()
         self.x_activity.addItem(self.tr('All activities'), '')
-        for label in ACTIVITY_LABELS.values():  # the pieces carry the document's activity labels
+        for label in labels(self.conn)['activities'].values():  # the pieces carry the document's labels
             self.x_activity.addItem(label, label)
         self.x_text = QLineEdit()
         self.x_text.setPlaceholderText(self.tr('source or note contains…'))
@@ -377,7 +380,7 @@ class ArchiveDialog(QDialog):
         try:
             n = history.undo(self.conn, self.h_rows[r]['id'])
         except history.UndoError as e:
-            QMessageBox.warning(self, self.windowTitle(), str(e))
+            QMessageBox.warning(self, self.windowTitle(), tr_error(e))
             return
         self.main._after(True)
         self.reload()
@@ -405,7 +408,7 @@ class SearchDialog(QDialog):
 
     def run(self):
         self.hits = index.search(self.conn, self.query.text())
-        fill(self.table, [[self.tr(h.kind), self.fm.d(h.date) if h.date else '', h.title,
+        fill(self.table, [[self.tr(HIT_KINDS[h.kind]), self.fm.d(h.date) if h.date else '', h.title,
                            (h.text or '').replace('\n', ' ')[:200]] for h in self.hits])
 
     def go(self, ix):

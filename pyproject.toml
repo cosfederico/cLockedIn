@@ -7,6 +7,9 @@ dependencies = ["python-docx>=1.1", "holidays>=0.60", "tzdata", "PySide6-Essenti
                 "winrt-Windows.Devices.Geolocation; sys_platform == 'win32'",
                 "winrt-Windows.Foundation; sys_platform == 'win32'"]
 
+[tool.setuptools.package-data]
+clockedin = ["translations/*.json", "agent/prompt.txt"]
+
 [project.gui-scripts]
 clockedin = "clockedin.app:main"
 
