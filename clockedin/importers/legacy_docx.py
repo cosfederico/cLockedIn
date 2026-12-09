@@ -14,7 +14,7 @@ from dataclasses import dataclass, field
 import docx
 from docx.oxml.ns import qn
 
-from clockedin.model import fmt_hours, interval_minutes, parse_hours
+from clockedin.model import fmt_hours, parse_hours
 
 HEADER_ALIASES = {'DATA': 'DATA', 'MATTINO': 'MATTINO', 'MATTINA': 'MATTINO', 'POMERIGGIO': 'POMERIGGIO',
                   'SERA': 'SERA', 'ORE': 'ORE', 'PERMESSI': 'PERMESSI', 'FERIE': 'FERIE', 'LUOGO': 'LUOGO'}
@@ -37,6 +37,16 @@ class LegacyRow:
 
 
 @dataclass
+class Issue:
+    code: str  # date_typo | date_gap | unreadable | not_a_number | tot_mismatch | skipped_row
+    date: dt.date | None
+    message: str
+
+    def __str__(self) -> str:
+        return f'{self.date:%d/%m/%Y}: {self.message}' if self.date else self.message
+
+
+@dataclass
 class LegacySheet:
     path: str
     columns: dict[str, int]  # logical column -> first grid column
@@ -45,7 +55,7 @@ class LegacySheet:
     tot_permessi_min: int | None = None
     tot_ore_raw: str = ''
     tot_permessi_raw: str = ''
-    warnings: list[str] = field(default_factory=list)
+    warnings: list[Issue] = field(default_factory=list)
 
     @property
     def ore_sum(self) -> int:
@@ -88,7 +98,7 @@ def _is_timeish(t: str) -> bool:
     return t in ('', '-') or bool(_TIME.fullmatch(t)) or all(_INTERVAL.fullmatch(p.strip()) for p in t.split(','))
 
 
-def _pair_intervals(e: str, u: str, where: str, warnings: list[str]) -> list[tuple[str, str]]:
+def _pair_intervals(e: str, u: str, date: dt.date, warnings: list[Issue]) -> list[tuple[str, str]]:
     e, u = ('' if x == '-' else x for x in (e, u))
     if not e and not u:
         return []
@@ -100,7 +110,7 @@ def _pair_intervals(e: str, u: str, where: str, warnings: list[str]) -> list[tup
         for part in filter(None, (p.strip() for p in cell.split(','))):
             m = _INTERVAL.fullmatch(part)
             if not m:
-                warnings.append(f'{where}: cannot read {e!r} | {u!r}')
+                warnings.append(Issue('unreadable', date, f'cannot read {e!r} | {u!r}'))
                 return []
             out.append((m[1], m[2]))
     return out
@@ -144,14 +154,13 @@ def read_sheet(path) -> LegacySheet:
         m = _DATE.match(cell('DATA'))
         if not m:
             if any(texts):
-                sheet.warnings.append(f'skipped row: {texts}')
+                sheet.warnings.append(Issue('skipped_row', None, f'skipped row: {texts}'))
             continue
         date = dt.date(int(m[3]), int(m[2]), int(m[1]))
-        where = date.strftime('%d/%m/%Y')
-        if m[0] != cell('DATA'):  # typo like '20/04/20263' in the user's files
-            sheet.warnings.append(f'{where}: date cell {cell("DATA")!r} read as {where}')
+        if m[0] != cell('DATA'):  # typo like '20/04/20263'
+            sheet.warnings.append(Issue('date_typo', date, f'date cell {cell("DATA")!r} read as {date:%d/%m/%Y}'))
         if sheet.rows and date != sheet.rows[-1].date + dt.timedelta(days=1):
-            sheet.warnings.append(f'{where}: does not follow {sheet.rows[-1].date:%d/%m/%Y}')
+            sheet.warnings.append(Issue('date_gap', date, f'does not follow {sheet.rows[-1].date:%d/%m/%Y}'))
 
         merged = any(merged_at(g) for g in time_cols)
         labels = [cover[g][2] for g in time_cols if g in cover and not _is_timeish(cover[g][2])]
@@ -164,7 +173,7 @@ def read_sheet(path) -> LegacySheet:
             e, u = cell(p), cell(p, 1)
             if not (_is_timeish(e) and _is_timeish(u)):
                 continue  # label text, handled above
-            intervals += _pair_intervals(e, u, where, sheet.warnings)
+            intervals += _pair_intervals(e, u, date, sheet.warnings)
 
         def hours(name: str) -> int | None:
             if name not in c or merged_at(c[name]):
@@ -172,21 +181,15 @@ def read_sheet(path) -> LegacySheet:
             raw = cell(name)
             val = parse_hours(raw) if raw else None
             if raw and val is None:
-                sheet.warnings.append(f'{where}: {name} not a number: {raw!r}')
+                sheet.warnings.append(Issue('not_a_number', date, f'{name} not a number: {raw!r}'))
             return val
 
         luogo = None if 'LUOGO' not in c or merged_at(c['LUOGO']) else (cell('LUOGO') or None)
-        row = LegacyRow(date, intervals, hours('ORE'), hours('PERMESSI'), label, merged, luogo)
-        sheet.rows.append(row)
-
-        worked = sum(interval_minutes(s, e) for s, e in intervals)
-        if intervals and row.ore_min is None:
-            sheet.warnings.append(f'{where}: intervals but no ORE')
-        elif row.ore_min is not None and worked != row.ore_min:
-            sheet.warnings.append(f'{where}: intervals give {fmt_hours(worked)}, ORE says {fmt_hours(row.ore_min)}')
+        sheet.rows.append(LegacyRow(date, intervals, hours('ORE'), hours('PERMESSI'), label, merged, luogo))
 
     if sheet.tot_ore_min is not None and sheet.ore_sum != sheet.tot_ore_min:
-        sheet.warnings.append(f'TOT ORE {sheet.tot_ore_raw} but rows sum to {fmt_hours(sheet.ore_sum)}')
+        sheet.warnings.append(Issue('tot_mismatch', None,
+                                    f'TOT ORE {sheet.tot_ore_raw} but rows sum to {fmt_hours(sheet.ore_sum)}'))
     return sheet
 
 

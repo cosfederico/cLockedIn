@@ -1,0 +1,139 @@
+"""Schedule resolution (templates, variations, overrides), holiday calendar and per-day figures (plan §2, §5)."""
+import datetime as dt
+import json
+from dataclasses import dataclass, field
+
+import holidays
+
+from clockedin.db import get_setting
+from clockedin.model import Interval, subtract, to_interval, total, union
+
+CONTRACT_KINDS = ('workday', 'permesso_full')  # days that carry contract hours
+COUNTED_STATUSES = ('confirmed', 'autofill_pending')  # proposed/rejected segments don't count until accepted
+
+Times = list[tuple[str, str]]
+
+
+@dataclass
+class Rule:
+    weekdays: list[int]
+    intervals: Times
+    is_base: bool = False
+    scope: str = 'contract'
+    show: bool = True
+    valid_from: dt.date | None = None
+    valid_to: dt.date | None = None
+    sort: int = 0
+    name: str | None = None
+
+    def applies(self, date: dt.date) -> bool:
+        return (date.weekday() in self.weekdays and (self.valid_from is None or date >= self.valid_from)
+                and (self.valid_to is None or date <= self.valid_to))
+
+
+@dataclass
+class Override:
+    intervals: Times
+    show: bool = True
+
+
+@dataclass
+class Schedule:
+    rules: list[Rule] = field(default_factory=list)
+    overrides: dict[tuple[dt.date, str], Override] = field(default_factory=dict)  # (date, scope) -> override
+
+    def _resolve(self, date, stages, printed=False) -> Times:
+        times: Times = []
+        for stage in stages:  # stage = 'base' | 'contract' | 'real': later stages replace earlier ones
+            for r in sorted(self.rules, key=lambda r: r.sort):
+                if r.applies(date) and (r.is_base if stage == 'base' else (not r.is_base and r.scope == stage)):
+                    if not printed or r.show or r.is_base:
+                        times = r.intervals
+            if stage != 'base' and (o := self.overrides.get((date, stage))) and (not printed or o.show):
+                times = o.intervals
+        return times
+
+    def contract(self, date: dt.date) -> Times:
+        """Contracted times: base + contract variations + contract override."""
+        return self._resolve(date, ('base', 'contract'))
+
+    def standard(self, date: dt.date) -> Times:
+        """Real expected times: contract schedule + real-only variations + real override."""
+        return self._resolve(date, ('base', 'contract', 'real'))
+
+    def printed(self, date: dt.date) -> Times:
+        """Times the Pure doc prints: only variations/overrides with show on (display only)."""
+        return self._resolve(date, ('base', 'contract', 'real'), printed=True)
+
+
+def load_schedule(conn, template_id: int | None = None) -> Schedule:
+    tid = template_id or get_setting(conn, 'schedule.active_template_id')
+    if tid is None:
+        raise LookupError('no active schedule template')
+    d = lambda s: s and dt.date.fromisoformat(s)  # noqa: E731
+    rules = [Rule(json.loads(r['weekdays']), [tuple(i) for i in json.loads(r['intervals'])], bool(r['is_base']),
+                  r['scope'], bool(r['show']), d(r['valid_from']), d(r['valid_to']), r['sort'], r['name'])
+             for r in conn.execute('SELECT * FROM schedule_rule WHERE template_id = ? ORDER BY id', (tid,))]
+    overrides = {(dt.date.fromisoformat(o['date']), o['scope']):
+                 Override([tuple(i) for i in json.loads(o['intervals'])], bool(o['show']))
+                 for o in conn.execute('SELECT * FROM day_schedule_override')}
+    return Schedule(rules, overrides)
+
+
+class Calendar:
+    """National holidays (country preset via the `holidays` package) + user-defined days off."""
+
+    def __init__(self, country: str | None, custom: list[dict] = ()):
+        self._national = holidays.country_holidays(country) if country else {}
+        self._custom = {c['date']: c.get('label', '') for c in custom}
+
+    @classmethod
+    def from_settings(cls, conn) -> 'Calendar':
+        return cls(get_setting(conn, 'holidays.country'), get_setting(conn, 'holidays.custom'))
+
+    def holiday(self, date: dt.date) -> str | None:
+        """Holiday name, or None. Custom dates are 'YYYY-MM-DD' (once) or 'MM-DD' (every year)."""
+        for key in (date.isoformat(), date.strftime('%m-%d')):
+            if key in self._custom:
+                return self._custom[key] or 'festività'
+        return self._national.get(date)
+
+
+def default_kind(date: dt.date, schedule: Schedule, calendar: Calendar) -> str:
+    """Kind of a day nobody has marked: holiday, non-scheduled weekday, or workday."""
+    if calendar.holiday(date):
+        return 'festivita'
+    return 'workday' if schedule.contract(date) else 'weekend'
+
+
+def intervals_of(times: Times) -> list[Interval]:
+    return union(to_interval(s, e) for s, e in times)
+
+
+@dataclass
+class DayFigures:
+    worked: int  # Real ORE
+    contract: int
+    permessi: int
+    pure: int  # Pure ORE
+    extra: int  # worked - pure, signed
+    out_of_schedule: list[Interval]
+    shortfall: int  # so that total(out_of_schedule) - shortfall == extra
+
+    @property
+    def netto(self) -> int:
+        return self.worked + self.permessi - self.contract
+
+
+def day_figures(date: dt.date, kind: str, segments: Times, permessi: int, schedule: Schedule) -> DayFigures:
+    worked = intervals_of(segments)
+    has_contract = kind in CONTRACT_KINDS
+    contract = total(intervals_of(schedule.contract(date))) if has_contract else 0
+    pure = max(0, contract - permessi) if has_contract else 0
+    standard = intervals_of(schedule.standard(date)) if has_contract else []
+    out = subtract(worked, standard)
+    in_schedule = total(worked) - total(out)
+    shortfall = contract - in_schedule - permessi if has_contract else 0
+    if has_contract and permessi > contract:
+        shortfall += permessi - contract  # keep the identity when permessi exceed the contract
+    return DayFigures(total(worked), contract, permessi, pure, total(worked) - pure, out, shortfall)

@@ -31,3 +31,13 @@ def test_to_min_rejects_garbage():
         to_min('25:00')
     with pytest.raises(ValueError):
         to_min('FERIE')
+
+
+def test_interval_math():
+    from clockedin.model import subtract, to_interval, total, union
+    assert to_interval('23:55', '00:55') == (1435, 1495)
+    assert union([(600, 720), (540, 600), (900, 960), (0, 0)]) == [(540, 720), (900, 960)]
+    std = [(540, 780), (840, 1080)]  # 09-13, 14-18
+    assert subtract([(600, 1140)], std) == [(780, 840), (1080, 1140)]  # lunch + after 18
+    assert subtract([(27, 60)], std) == [(27, 60)]  # after-midnight work on the same calendar day
+    assert total([(540, 780), (600, 700)]) == 240

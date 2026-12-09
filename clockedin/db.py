@@ -1,0 +1,149 @@
+"""SQLite storage: schema migrations, settings, and the write helpers that enforce the data rules."""
+import datetime as dt
+import json
+import sqlite3
+from zoneinfo import ZoneInfo
+
+from clockedin.model import to_min
+
+KINDS = ('workday', 'weekend', 'ferie', 'festivita', 'malattia', 'permesso_full', 'absence')
+STATUSES = ('confirmed', 'autofill_pending', 'proposed', 'rejected')
+SCOPES = ('contract', 'real')
+
+# One entry per schema version; never edit a released entry, append a new one.
+MIGRATIONS = [
+    f"""
+    CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE schedule_template (id INTEGER PRIMARY KEY, name TEXT NOT NULL, note TEXT);
+    CREATE TABLE schedule_rule (
+      id INTEGER PRIMARY KEY,
+      template_id INTEGER NOT NULL REFERENCES schedule_template(id) ON DELETE CASCADE,
+      name TEXT,
+      is_base INTEGER NOT NULL DEFAULT 0,
+      weekdays TEXT NOT NULL,
+      valid_from TEXT, valid_to TEXT,
+      intervals TEXT NOT NULL,
+      scope TEXT NOT NULL DEFAULT 'contract' CHECK (scope IN {SCOPES}),
+      show INTEGER NOT NULL DEFAULT 1,
+      sort INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE day_schedule_override (
+      date TEXT NOT NULL, scope TEXT NOT NULL CHECK (scope IN {SCOPES}),
+      intervals TEXT NOT NULL, show INTEGER NOT NULL DEFAULT 1, note TEXT,
+      PRIMARY KEY (date, scope));
+    CREATE TABLE day (
+      date TEXT PRIMARY KEY,
+      kind TEXT NOT NULL CHECK (kind IN {KINDS}),
+      luogo TEXT, luogo_source TEXT,
+      permessi_min INTEGER NOT NULL DEFAULT 0,
+      note TEXT,
+      sick_but_worked INTEGER NOT NULL DEFAULT 0);
+    CREATE TABLE segment (
+      id INTEGER PRIMARY KEY,
+      date TEXT NOT NULL,
+      start TEXT NOT NULL, "end" TEXT NOT NULL,
+      activity TEXT NOT NULL,
+      note TEXT,
+      note_private INTEGER NOT NULL DEFAULT 0,
+      source TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN {STATUSES}),
+      evidence TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT);
+    CREATE INDEX segment_date ON segment(date);
+    """,
+]
+
+DEFAULT_SETTINGS = {
+    'timezone': None,  # None = system timezone
+    'holidays.country': 'IT',
+    'holidays.custom': [],  # [{"date": "YYYY-MM-DD" or "MM-DD" (yearly), "label": "..."}]
+    'schedule.active_template_id': None,
+}
+
+
+def connect(path: str = ':memory:') -> sqlite3.Connection:
+    conn = sqlite3.connect(path)
+    conn.row_factory = sqlite3.Row
+    conn.execute('PRAGMA foreign_keys = ON')
+    version = conn.execute('PRAGMA user_version').fetchone()[0]
+    for v, ddl in enumerate(MIGRATIONS[version:], version + 1):
+        with conn:
+            conn.executescript(ddl)
+            conn.execute(f'PRAGMA user_version = {v}')
+    return conn
+
+
+def get_setting(conn, key: str):
+    row = conn.execute('SELECT value FROM settings WHERE key = ?', (key,)).fetchone()
+    return json.loads(row[0]) if row else DEFAULT_SETTINGS.get(key)
+
+
+def set_setting(conn, key: str, value) -> None:
+    with conn:
+        conn.execute('INSERT INTO settings VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
+                     (key, json.dumps(value)))
+
+
+def today(conn) -> dt.date:
+    tz = get_setting(conn, 'timezone')
+    return dt.datetime.now(ZoneInfo(tz)).date() if tz else dt.date.today()
+
+
+def _check_intervals(intervals) -> str:
+    for s, e in intervals:
+        to_min(s), to_min(e)
+    return json.dumps([list(i) for i in intervals])
+
+
+def add_template(conn, name: str, note: str | None = None) -> int:
+    with conn:
+        return conn.execute('INSERT INTO schedule_template (name, note) VALUES (?, ?)', (name, note)).lastrowid
+
+
+def add_rule(conn, template_id: int, weekdays, intervals, *, name=None, is_base=False, scope='contract',
+             show=True, valid_from: dt.date | None = None, valid_to: dt.date | None = None, sort=0) -> int:
+    if not all(0 <= w <= 6 for w in weekdays):
+        raise ValueError(f'weekdays must be 0..6: {weekdays}')
+    if is_base and scope != 'contract':
+        raise ValueError('the base schedule is contract scope')
+    with conn:
+        return conn.execute(
+            'INSERT INTO schedule_rule (template_id, name, is_base, weekdays, valid_from, valid_to, intervals,'
+            ' scope, show, sort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            (template_id, name, int(is_base), json.dumps(sorted(weekdays)),
+             valid_from and valid_from.isoformat(), valid_to and valid_to.isoformat(),
+             _check_intervals(intervals), scope, int(show), sort)).lastrowid
+
+
+def set_override(conn, date: dt.date, scope: str, intervals, show=True, note=None) -> None:
+    with conn:
+        conn.execute('INSERT OR REPLACE INTO day_schedule_override VALUES (?, ?, ?, ?, ?)',
+                     (date.isoformat(), scope, _check_intervals(intervals), int(show), note))
+
+
+def set_day(conn, date: dt.date, kind: str, *, luogo=None, luogo_source=None, permessi_min=0, note=None,
+            sick_but_worked=False) -> None:
+    if kind not in KINDS:
+        raise ValueError(f'unknown day kind {kind!r}')
+    if permessi_min < 0:
+        raise ValueError('permessi_min < 0')
+    with conn:
+        conn.execute('INSERT OR REPLACE INTO day VALUES (?, ?, ?, ?, ?, ?, ?)',
+                     (date.isoformat(), kind, luogo, luogo_source, permessi_min, note, int(sick_but_worked)))
+
+
+def add_segment(conn, date: dt.date, start: str, end: str, activity: str, source: str, *, status='confirmed',
+                note=None, note_private=False, evidence=None, now: dt.date | None = None) -> int:
+    to_min(start), to_min(end)
+    if date > (now or today(conn)):
+        raise ValueError(f'{date}: work cannot be recorded in the future')  # plan §2.5
+    if not activity:
+        raise ValueError('activity required')
+    if status not in STATUSES:
+        raise ValueError(f'unknown status {status!r}')
+    with conn:
+        return conn.execute(
+            'INSERT INTO segment (date, start, "end", activity, note, note_private, source, status, evidence)'
+            ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            (date.isoformat(), start, end, activity, note, int(note_private), source, status,
+             evidence and json.dumps(evidence))).lastrowid
