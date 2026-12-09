@@ -14,7 +14,10 @@ from clockedin.model import to_min, total
 from clockedin.rules import Calendar, Schedule, Times, default_kind, intervals_of
 
 LABEL_KINDS = {'FERIE': 'ferie', 'FESTIVITA': 'festivita', 'FESTIVO': 'festivita', 'MALATTIA': 'malattia',
-               'PERMESSI': 'permesso_full', 'PERMESSO': 'permesso_full'}
+               'PERMESSI': 'permesso_full', 'PERMESSO': 'permesso_full',
+               'HOLIDAY': 'ferie', 'HOLIDAYS': 'ferie', 'VACATION': 'ferie', 'ANNUAL LEAVE': 'ferie',
+               'PUBLIC HOLIDAY': 'festivita', 'BANK HOLIDAY': 'festivita', 'SICK': 'malattia',
+               'SICK LEAVE': 'malattia', 'ILLNESS': 'malattia', 'LEAVE': 'permesso_full', 'PERMIT': 'permesso_full'}
 
 
 @dataclass
@@ -32,6 +35,7 @@ class DayPlan:
     luogo: str | None
     permessi_min: int
     segments: Times = field(default_factory=list)
+    note: str | None = None
 
 
 @dataclass
@@ -101,7 +105,7 @@ def _plan_row(r, name, schedule, calendar, cutoff, flags) -> DayPlan:
                           f'times kept', delta=worked - r.ore_min))
     if r.date >= cutoff:
         segs = []
-    return DayPlan(r.date, kind, r.luogo, permessi, segs)
+    return DayPlan(r.date, kind, r.luogo, permessi, segs, r.note)
 
 
 def save(conn, prepared: Prepared, cutoff: dt.date) -> None:
@@ -111,7 +115,7 @@ def save(conn, prepared: Prepared, cutoff: dt.date) -> None:
         for d in prepared.days:
             if d.date >= cutoff and d.kind in ('workday', 'weekend') and not d.permessi_min:
                 continue  # future day with no planned absence: store nothing
-            db.set_day(conn, d.date, d.kind, luogo=d.luogo, luogo_source=d.luogo and 'import',
+            db.set_day(conn, d.date, d.kind, luogo=d.luogo, luogo_source=d.luogo and 'import', note=d.note,
                        permessi_min=d.permessi_min)
             conn.execute("DELETE FROM segment WHERE date = ? AND source = 'migration'", (d.date.isoformat(),))
             for s, e in d.segments:

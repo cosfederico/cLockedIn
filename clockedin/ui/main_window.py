@@ -111,7 +111,7 @@ class MainWindow(QMainWindow):
         nav.addWidget(self.review_btn)
         import_btn = QPushButton(self.tr('Import'))
         import_menu = QMenu(import_btn)
-        for text, slot in ((self.tr('Timesheets (.docx)…'), self.import_legacy),
+        for text, slot in ((self.tr('Timesheets (Word, Excel)…'), self.import_legacy),
                            (self.tr('Phone calls (CSV)…'), lambda: self.import_evidence('calls')),
                            (self.tr('Google Timeline (JSON)…'), lambda: self.import_evidence('timeline')),
                            (self.tr('Chat to analyse (WhatsApp, Teams)…'), self.import_chat)):
@@ -341,9 +341,16 @@ class MainWindow(QMainWindow):
         ReportDialog(self.conn, self.model.year, parent=self).exec()
 
     def import_legacy(self):
-        paths, _ = QFileDialog.getOpenFileNames(self, self.tr('Import timesheets'), '', 'Word (*.docx)')
-        if paths:
-            self._after(ImportDialog(self.conn, self.model.schedule, self.model.calendar, paths, parent=self).exec())
+        from clockedin.ui.mapping_dialog import load_timesheets
+        folder = get_setting(self.conn, 'import.last_dir') or ''
+        paths, _ = QFileDialog.getOpenFileNames(self, self.tr('Import timesheets'), folder,
+                                                self.tr('Timesheets') + ' (*.docx *.xlsx *.xlsm)')
+        if not paths:
+            return
+        set_setting(self.conn, 'import.last_dir', str(Path(paths[0]).parent))
+        sheets, errors = load_timesheets(self.conn, paths, self)
+        self._after(ImportDialog(self.conn, self.model.schedule, self.model.calendar, sheets, errors,
+                                 parent=self).exec())
 
     def import_evidence(self, kind: str):
         filters = {'calls': 'CSV (*.csv)', 'timeline': 'JSON (*.json)'}

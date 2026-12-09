@@ -20,7 +20,7 @@ all settings. No personal data is shipped or stored in this repository.
 | 7 | Geolocation | Done |
 | 8 | Calendar view | Done |
 | 9 | Archive browser and search | Done |
-| 10 | Generic `.docx`/`.xlsx` import with column mapping | – |
+| 10 | Generic `.docx`/`.xlsx` import with column mapping | Done |
 | 11 | i18n | – |
 | 12 | Packaging | – |
 
@@ -220,6 +220,15 @@ opens the file.
 | `clockedin/archive/index.py` | Overview, stale documents, extra pieces and days over a period, search, integrity check |
 | `clockedin/archive/store.py` | Status, restore file, add existing documents |
 | `clockedin/ui/archive_view.py` | Archive window and search dialog |
+
+## Stage 10: any timesheet table
+
+*Import → Timesheets (Word, Excel)* accepts any table. Known Word layouts are read directly; for anything else the
+app guesses which column is what from the header (date, in/out pairs, hours, leave, place, note, absence) and shows
+a preview where you confirm or change it, with the date order. The mapping can be remembered as a profile and is
+then applied automatically to files with the same header. Excel dates, times, durations and numbers are read as
+such; time cells may also hold an absence ("Holiday", "Sick", "Ferie"…). The mapped rows go through the same rules,
+flags and preview as the known layouts. (`clockedin/importers/table_import.py`, `clockedin/ui/mapping_dialog.py`)
 
 ## Tests
 

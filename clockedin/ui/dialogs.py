@@ -16,7 +16,6 @@ from clockedin.docs.build_docx import PAGE_SIZES_CM
 from clockedin.docs.pdf import PdfUnavailable, find_soffice
 from clockedin.docs.report import to_markdown, year_report
 from clockedin.importers import legacy_import as li
-from clockedin.importers.legacy_docx import read_sheet
 from clockedin.fmt import DATE_FORMATS, Formats, formats
 from clockedin.model import fmt_hours
 from clockedin.ui.widgets import DateField, TimeEdit
@@ -330,17 +329,11 @@ class ExportDialog(QDialog):
 class ImportDialog(QDialog):
     """Preview of a legacy timesheet import: flagged rows are shown before anything is saved (plan §9.4bis)."""
 
-    def __init__(self, conn, schedule, calendar, paths: list[str], parent=None):
+    def __init__(self, conn, schedule, calendar, sheets: list, errors: list[str], parent=None):
         super().__init__(parent)
         self.conn = conn
         self.cutoff = today(conn)
         self.setWindowTitle(self.tr('Import timesheets'))
-        sheets, errors = [], []
-        for p in paths:
-            try:
-                sheets.append(read_sheet(p))
-            except Exception as e:  # any unreadable/corrupt file is reported, never fatal
-                errors.append(f'{Path(p).name}: {e}')
         self.prepared = li.prepare(sheets, schedule, calendar, self.cutoff)
         lay = QVBoxLayout(self)
         lay.addWidget(QLabel(self.tr('{days} days from {files} files. Rows to check:').format(
@@ -348,7 +341,7 @@ class ImportDialog(QDialog):
         table = QTableWidget(len(errors) + len(self.prepared.flags), 3)
         table.setHorizontalHeaderLabels([self.tr('Date'), self.tr('Check'), self.tr('Details')])
         rows = [('', 'error', e) for e in errors] + [
-            (f.date.strftime('%d/%m/%Y') if f.date else '', f.code, f.message) for f in self.prepared.flags]
+            (formats(conn).d(f.date) if f.date else '', f.code, f.message) for f in self.prepared.flags]
         for i, cells in enumerate(rows):
             for j, text in enumerate(cells):
                 table.setItem(i, j, QTableWidgetItem(text))

@@ -121,7 +121,10 @@ def test_import_dialog(win, qapp, tmp_path):
         ['01/06/2026', '09:00', '13:00', '14:00', '18:00', '', '', '7', '', 'In sede'],
         ['', '', '', '', 'TOT', '', '', '7', '', ''],
     ], 10)
-    d = ImportDialog(win.conn, win.model.schedule, win.model.calendar, [str(path), str(tmp_path / 'missing.docx')])
+    from clockedin.ui.mapping_dialog import load_timesheets
+    sheets, errors = load_timesheets(win.conn, [str(path), str(tmp_path / 'missing.docx')])
+    assert len(sheets) == 1 and errors[0].startswith('missing.docx')
+    d = ImportDialog(win.conn, win.model.schedule, win.model.calendar, sheets, errors)
     assert [f.code for f in d.prepared.flags] == ['times_vs_hours']
     d.accept()
     win.load(2026, 6)

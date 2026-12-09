@@ -198,6 +198,7 @@ DEFAULT_SETTINGS = {
     'import.calls.min_piece_s': 60,  # a piece cut at a schedule boundary must last this long (18:00:50 -> nothing)
     'import.timeline.min_after_end_min': 10,  # office departure counts only from this long after the schedule end
     'import.last_dir': None,
+    'import.profiles': [],  # saved column mappings for timesheet tables: {name, signature, mapping}
     # chat analysis (plan §9.3)
     'user.chat_aliases': [],  # names that mean "me" in chat exports
     'agent.provider': '',  # '' = first detected: claude, codex, gemini, then the HTTP endpoint

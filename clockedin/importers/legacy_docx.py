@@ -34,6 +34,7 @@ class LegacyRow:
     label: str | None  # absence text (FERIE, FESTIVITÀ, Malattia...); '' = merged cell without text; None = none
     merged: bool  # an absence cell spans across the time columns
     luogo: str | None
+    note: str | None = None  # only from mapped tables (column 'note')
 
 
 @dataclass
