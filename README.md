@@ -74,7 +74,7 @@ Check files from the command line:
 |---|---|
 | `clockedin/model.py` | `HH:MM` and hours parsing/formatting; interval union/subtract/total, midnight crossing |
 | `clockedin/db.py` | SQLite schema with versioned migrations (`PRAGMA user_version`), settings (JSON values with defaults), schedule templates, day/segment writes with validation (no work recorded after today) |
-| `clockedin/rules.py` | Schedule resolution: base → contract variations → real variations, per-day overrides, and the Contract-doc printed times (Show). Holiday calendar (`holidays` package + user days off). Per-day figures: worked, contract, Pure ORE, signed extra, out-of-schedule intervals and shortfall (`out − shortfall = extra`) |
+| `clockedin/rules.py` | Schedule resolution: base → contract variations → real variations, per-day overrides, and the Contract-doc printed times (Show). Holiday calendar (`holidays` package + user days off). Per-day figures: worked, contract, Contract-sheet ORE, signed extra, out-of-schedule intervals and shortfall (`out − shortfall = extra`) |
 | `clockedin/docs/report.py` | `Mese \| Contratto \| Lavorate \| Permessi \| Extra \| Netto` per month + total; the current month counts up to yesterday; Markdown output |
 | `clockedin/importers/legacy_import.py` | Reader rows → `day`/`segment` rows in two steps (`prepare` for a preview, `save`). Generic rules, nothing about specific files |
 
