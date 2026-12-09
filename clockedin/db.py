@@ -175,6 +175,9 @@ DEFAULT_SETTINGS = {
     'autofill.enabled': False,  # arrival = first launch, departure = exit/shutdown, marked to review
     'autofill.review': True,  # review autofilled entries at the next launch
     'background.ignored_missing': [],  # days the user chose to leave empty
+    'geolocation.enabled': False,  # sample the position to fill Place (needs Windows location permission)
+    'geolocation.interval_min': 60,
+    'autofill.departure_from_location': False,  # autofilled departure = last time seen near the office
     # office and importers (plan §2.3); the office is empty until the user sets it
     'office.label': '',
     'office.lat': None,

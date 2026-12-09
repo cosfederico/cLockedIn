@@ -154,5 +154,36 @@ def accept_autofill(conn, ids: list[int] | None = None) -> None:
 def on_shutdown(conn, now: dt.datetime, schedule: Schedule) -> None:
     """Windows is shutting down: no time for a dialog (plan §8.6)."""
     if get_setting(conn, 'autofill.enabled'):
-        close_open(conn, now.date(), hhmm(now.hour * 60 + now.minute), schedule, mark_autofill=True)
+        close_open(conn, now.date(), departure_time(conn, now), schedule, mark_autofill=True)
     log(conn, 'shutdown', at=now)
+
+
+def record_position(conn, now: dt.datetime, distance_m: float, schedule: Schedule, calendar: Calendar) -> str | None:
+    """A location sample: log only the distance and the decision (no coordinates), then set today's place
+    unless the user set it by hand. Any sample near the office today means office (plan §8.8)."""
+    near = distance_m <= get_setting(conn, 'office.geo_radius_m')
+    log(conn, 'geo', {'distance_m': round(distance_m), 'near': near}, at=now)
+    day = now.date()
+    row = conn.execute('SELECT kind, luogo_source FROM day WHERE date = ?', (day.isoformat(),)).fetchone()
+    kind = row['kind'] if row else default_kind(day, schedule, calendar)
+    if kind != 'workday' or (row and row['luogo_source'] == 'manual'):
+        return None
+    place = 'In sede' if near or last_near_time(conn, day) else 'Remoto'
+    de._upsert_day(conn, day, schedule, calendar, luogo=place, luogo_source='geolocation')
+    return place
+
+
+def last_near_time(conn, day: dt.date) -> str | None:
+    """'HH:MM' of the last sample near the office that day (departure by position)."""
+    row = conn.execute("SELECT max(ts) FROM event_log WHERE kind = 'geo' AND ts LIKE ? AND "
+                       "json_extract(payload, '$.near') = 1", (f'{day.isoformat()}%',)).fetchone()
+    return row[0][11:16] if row and row[0] else None
+
+
+def departure_time(conn, now: dt.datetime) -> str:
+    """Autofilled departure: exit time, or the last time seen at the office if the user chose that."""
+    if get_setting(conn, 'autofill.departure_from_location') and get_setting(conn, 'geolocation.enabled'):
+        seen = last_near_time(conn, now.date())
+        if seen:
+            return seen
+    return hhmm(now.hour * 60 + now.minute)

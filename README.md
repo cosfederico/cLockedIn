@@ -17,7 +17,7 @@ all settings. No personal data is shipped or stored in this repository.
 | 4 | Background: tray, autostart, prompts, autofill | Done |
 | 5 | Importers: calls CSV, Google Timeline | Done |
 | 6 | Agent: chat analysis | Done |
-| 7 | Geolocation | – |
+| 7 | Geolocation | Done |
 | 8 | Calendar view | – |
 | 9 | Archive browser and search | – |
 | 10 | Generic `.docx`/`.xlsx` import with column mapping | – |
@@ -176,6 +176,19 @@ app asks for confirmation, naming the provider and the size. Findings come back 
 | `clockedin/ui/agent_dialog.py` | The dialog with live size estimate, privacy confirmation and progress |
 
 Settings → *Chat analysis*: provider, endpoint, model, API key, your names in chats, parallel parts.
+
+## Stage 7: geolocation
+
+Optional and off by default (*Settings → Background*). With Windows location permission the app samples the position
+at launch and every 60 min: if any sample today is within 1 km of the office, the day's Place is *office*, otherwise
+*remote*. A Place set by hand always wins. Only the decision and the distance are logged, never coordinates.
+*Settings → General → Use current position* saves the office position. With autofill on, the departure can be the
+last time you were seen near the office instead of the exit time.
+
+| Module | What |
+|---|---|
+| `clockedin/location.py` | Windows Location (WinRT `Geolocator`) in a worker thread; denied / unavailable become a clear message |
+| `clockedin/background.py` | `record_position`, `last_near_time`, `departure_time` |
 
 ## Tests
 

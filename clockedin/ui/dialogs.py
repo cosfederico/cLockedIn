@@ -3,7 +3,7 @@ import datetime as dt
 from pathlib import Path
 
 import holidays
-from PySide6.QtCore import QDate, QUrl
+from PySide6.QtCore import QDate, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox,
@@ -410,13 +410,24 @@ class SettingsDialog(QDialog):
         self.office = QLineEdit(', '.join(str(get_setting(conn, k)) for k in ('office.lat', 'office.lon'))
                                 if get_setting(conn, 'office.lat') is not None else '')
         self.office.setPlaceholderText(self.tr('latitude, longitude — e.g. 45.4642, 9.1900'))
-        form.addRow(self.tr('Office position'), self.office)
+        here = QPushButton(self.tr('Use current position'))
+        here.setToolTip(self.tr('Ask Windows for your position now (you must be at the office)'))
+        here.clicked.connect(self._office_here)
+        row = QWidget()
+        lay = QHBoxLayout(row)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(self.office)
+        lay.addWidget(here)
+        form.addRow(self.tr('Office position'), row)
         form = self.tab(self.tr('Background'))
         self.checks = {}
         for key, label in (('autostart', 'Start with Windows (in the tray)'),
                            ('reminders.enabled', 'Remind me to record arrival and departure'),
                            ('autofill.enabled', 'Autofill: arrival = first start of the day, departure = exit / shutdown'),
-                           ('autofill.review', 'Ask me to check autofilled times at the next start')):
+                           ('autofill.review', 'Ask me to check autofilled times at the next start'),
+                           ('geolocation.enabled', 'Use my location to fill Place (office / remote); '
+                                                   'only the decision is kept, never the position'),
+                           ('autofill.departure_from_location', 'Autofill departure: last time I was near the office')):
             box = QCheckBox(self.tr(label))
             box.setChecked(bool(get_setting(conn, key)))
             self.checks[key] = box
@@ -424,6 +435,19 @@ class SettingsDialog(QDialog):
         self._agent_tab()
         outer.addWidget(_buttons(self))
         self.resize(620, 0)
+
+    def _office_here(self):
+        from PySide6.QtGui import QGuiApplication
+        from clockedin import location
+        QGuiApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            lat, lon = location.current_position(timeout_s=15)
+        except location.LocationUnavailable as e:
+            QMessageBox.warning(self, self.windowTitle(), str(e))
+            return
+        finally:
+            QGuiApplication.restoreOverrideCursor()
+        self.office.setText(f'{lat:.6f}, {lon:.6f}')
 
     def tab(self, title: str) -> QFormLayout:
         page = QWidget()

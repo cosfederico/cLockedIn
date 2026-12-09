@@ -1,12 +1,14 @@
 """Tray icon, reminders, quick entry, exit/shutdown handling, missing-entry check, autofill review (plan §8)."""
 import datetime as dt
 
-from PySide6.QtCore import QObject, QRectF, Qt, QTimer
+import threading
+
+from PySide6.QtCore import QObject, QRectF, Qt, QTimer, Signal
 from PySide6.QtGui import QAction, QColor, QIcon, QPainter, QPen, QPixmap
 from PySide6.QtWidgets import (QDialog, QDialogButtonBox, QHeaderView, QLabel, QListWidget, QMenu, QMessageBox,
                                QPushButton, QSystemTrayIcon, QTableWidget, QTableWidgetItem, QVBoxLayout)
 
-from clockedin import autostart
+from clockedin import autostart, location
 from clockedin import background as bg
 from clockedin import day_edit as de
 from clockedin.db import get_setting
@@ -176,11 +178,14 @@ class ReviewDialog(QDialog):
 
 class Controller(QObject):
     """Owns the tray, the timers and the quit/shutdown flow around the main window."""
+    position_found = Signal(object)  # (lat, lon) or LocationUnavailable, emitted from a worker thread
 
     def __init__(self, app, conn, window, autostart_launch: bool = False, manage_autostart: bool = True,
-                 clock=dt.datetime.now):
+                 clock=dt.datetime.now, position=location.current_position):
         super().__init__()
-        self.app, self.conn, self.win, self.clock = app, conn, window, clock
+        self.app, self.conn, self.win, self.clock, self.position = app, conn, window, clock, position
+        self.geo_busy = False
+        self.position_found.connect(self._position_done)
         self.manage_autostart = manage_autostart
         self.reminders = bg.Reminders.from_settings(conn)
         self.pending: str | None = None  # last notification, opened when its balloon is clicked
@@ -210,6 +215,7 @@ class Controller(QObject):
         app.commitDataRequest.connect(self._shutdown)
         self.timer = QTimer(self, interval=30_000, timeout=self.tick)
         self.missing_timer = QTimer(self, interval=10 * 60_000, timeout=lambda: self.check_missing(popup=False))
+        self.geo_timer = QTimer(self, timeout=self.sample_position)
         self.startup(autostart_launch)
 
     # --- startup -----------------------------------------------------------------------------------------
@@ -229,6 +235,7 @@ class Controller(QObject):
         self.win.go_today()
         self.timer.start()
         self.missing_timer.start()
+        self.sample_position()
         self.check_missing(popup=True)
         self.tick()
 
@@ -241,6 +248,11 @@ class Controller(QObject):
         self.reminders = bg.Reminders.from_settings(self.conn)
         self.reminders.fired, self.reminders.not_today = fired, not_today
         self.ctx = self._ctx()
+        self.geo_timer.setInterval(get_setting(self.conn, 'geolocation.interval_min') * 60_000)
+        if get_setting(self.conn, 'geolocation.enabled'):
+            self.geo_timer.start()
+        else:
+            self.geo_timer.stop()
         if self.manage_autostart:
             try:
                 autostart.set_enabled(bool(get_setting(self.conn, 'autostart')))
@@ -276,8 +288,7 @@ class Controller(QObject):
         today = self.clock().date()
         if kind == 'arrival':
             return bg.first_event_time(self.conn, 'launch', today) or now_hhmm()
-        n = self.clock()
-        return hhmm(n.hour * 60 + n.minute)
+        return bg.departure_time(self.conn, self.clock())
 
     def quick_entry(self, kind: str) -> str:
         today = self.clock().date()
@@ -307,6 +318,31 @@ class Controller(QObject):
             first = missing[0][0]
             self.show_window()
             self.win.load(first.year, first.month, select=first)
+
+    # --- location --------------------------------------------------------------------------------------------
+    def sample_position(self):
+        """Ask Windows for the position in a worker thread (it can take seconds); the result comes back as a signal."""
+        if (self.geo_busy or not get_setting(self.conn, 'geolocation.enabled')
+                or get_setting(self.conn, 'office.lat') is None):
+            return
+        self.geo_busy = True
+
+        def work():
+            try:
+                result = self.position()
+            except location.LocationUnavailable as e:
+                result = e
+            self.position_found.emit(result)
+        threading.Thread(target=work, daemon=True).start()
+
+    def _position_done(self, result):
+        self.geo_busy = False
+        if isinstance(result, location.LocationUnavailable):
+            self.win.show_error(str(result))
+            return
+        office = (get_setting(self.conn, 'office.lat'), get_setting(self.conn, 'office.lon'))
+        if bg.record_position(self.conn, self.clock(), location.distance_m(*result, *office), *self.ctx):
+            self.win.model.reload()
 
     # --- quit / shutdown -------------------------------------------------------------------------------------
     def show_window(self):

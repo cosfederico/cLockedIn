@@ -1,4 +1,5 @@
 import datetime as dt
+import json
 import os
 import sys
 
@@ -153,3 +154,51 @@ def test_controller_reminder_and_quit(controller):
     c.quit()  # departure already set: no prompt
     assert entries == ['arrival', 'departure'] and quits == [1]
     assert bg.first_event_time(conn, 'exit', DAY) == '17:50'
+
+
+def test_distance():
+    from clockedin.location import distance_m
+    assert abs(distance_m(46.0, 9.0, 45.0, 9.0) - 111_195) < 50
+    assert 990 < distance_m(45.009, 9.0, 45.0, 9.0) < 1010
+
+
+def test_position_decides_place(ctx):
+    conn, s, cal = ctx
+    db.set_setting(conn, 'geolocation.enabled', True)
+    assert bg.record_position(conn, at(8, 30), 4000, s, cal) == 'Remoto'
+    assert bg.record_position(conn, at(9, 30), 300, s, cal) == 'In sede'
+    assert bg.record_position(conn, at(18, 30), 9000, s, cal) == 'In sede'  # seen at the office today
+    assert bg.last_near_time(conn, DAY) == '09:30'
+    payloads = [json.loads(r[0]) for r in conn.execute("SELECT payload FROM event_log WHERE kind = 'geo'")]
+    assert all(set(p) == {'distance_m', 'near'} for p in payloads)  # never coordinates
+    de.set_luogo(conn, DAY + dt.timedelta(days=1), 'In sede', s, cal)  # manual: wins
+    assert bg.record_position(conn, at(10, 0, DAY + dt.timedelta(days=1)), 9000, s, cal) is None
+    assert bg.record_position(conn, at(10, 0, dt.date(2026, 6, 20)), 100, s, cal) is None  # Saturday
+    assert bg.departure_time(conn, at(19, 0)) == '19:00'
+    db.set_setting(conn, 'autofill.departure_from_location', True)
+    assert bg.departure_time(conn, at(19, 0)) == '09:30'
+
+
+def test_controller_samples_position(controller, monkeypatch):
+    from PySide6.QtWidgets import QApplication
+    from clockedin.location import LocationUnavailable
+    c, conn, clock, entries, quits = controller
+    db.set_setting(conn, 'geolocation.enabled', True)
+    db.set_setting(conn, 'office.lat', 45.0)
+    db.set_setting(conn, 'office.lon', 9.0)
+    c.apply_settings()
+    assert c.geo_timer.isActive()
+    c.position = lambda: (45.001, 9.0)
+    c.sample_position()
+    app = QApplication.instance()
+    while c.geo_busy:
+        app.processEvents()
+    assert conn.execute('SELECT luogo FROM day WHERE date = ?', (DAY.isoformat(),)).fetchone()[0] == 'In sede'
+
+    def denied():
+        raise LocationUnavailable('location access is off')
+    c.position = denied
+    c.sample_position()
+    while c.geo_busy:
+        app.processEvents()
+    assert 'location access is off' in c.win.statusBar().currentMessage()
