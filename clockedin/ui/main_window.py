@@ -5,7 +5,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QHBoxLayout, QHeaderView, QLabel,
-                               QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter,
+                               QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter, QStackedWidget,
                                QStyledItemDelegate, QTableView, QVBoxLayout, QWidget)
 
 from clockedin import day_edit as de
@@ -13,6 +13,8 @@ from clockedin import db
 from clockedin.db import today
 from clockedin.db import get_setting, set_setting
 from clockedin.importers import common
+from clockedin.fmt import formats
+from clockedin.ui.calendar_view import WeekView
 from clockedin.ui.day_panel import DayPanel
 from clockedin.ui.review import EvidenceImportDialog, ReviewDialog
 from clockedin.ui.dialogs import (AbsenceDialog, AutofillDialog, ExportDialog, ImportDialog, LunchDialog,
@@ -123,7 +125,14 @@ class MainWindow(QMainWindow):
         self.totals = QLabel()
 
         self.splitter = splitter = QSplitter()
-        splitter.addWidget(self.view)
+        self.week = WeekView(conn)
+        self.week.day_selected.connect(self.select_day)
+        self.week.segment_clicked.connect(self.edit_segment)
+        self.week.add_requested.connect(self.add_extra_at)
+        self.stack = QStackedWidget()
+        self.stack.addWidget(self.view)
+        self.stack.addWidget(self.week)
+        splitter.addWidget(self.stack)
         splitter.addWidget(self.panel)
         splitter.setStretchFactor(0, 1)
         central = QWidget()
@@ -174,6 +183,9 @@ class MainWindow(QMainWindow):
         action(file, self.tr('Settings…'), self.settings)
         file.addSeparator()
         action(file, self.tr('Quit'), self.request_quit, 'Ctrl+Q')
+        view = self.menuBar().addMenu(self.tr('&View'))
+        action(view, self.tr('Table'), lambda: self.set_mode('table'), 'Ctrl+1')
+        action(view, self.tr('Week'), lambda: self.set_mode('week'), 'Ctrl+2')
         day = self.menuBar().addMenu(self.tr('&Day'))
         action(day, self.tr('Add extra hours…'), self.add_extra, 'Ctrl+N')
         action(day, self.tr('Mark absence…'), self.mark_absence)
@@ -207,9 +219,40 @@ class MainWindow(QMainWindow):
             self.view.selectRow(select.day - 1)
         self.refresh_side()
 
-    def shift(self, months: int):
-        y, m = divmod(self.model.year * 12 + self.model.month - 1 + months, 12)
+    def shift(self, steps: int):
+        """◀ ▶: a month in the table, a week in the calendar."""
+        if self.week_mode():
+            self.select_day((self.current_date() or today(self.conn)) + dt.timedelta(days=7 * steps))
+            return
+        y, m = divmod(self.model.year * 12 + self.model.month - 1 + steps, 12)
         self.load(y, m + 1)
+
+    def week_mode(self) -> bool:
+        return self.stack.currentWidget() is self.week
+
+    def set_mode(self, mode: str):
+        self.stack.setCurrentWidget(self.week if mode == 'week' else self.view)
+        if not self.current_date():
+            self.select_day(today(self.conn))
+        self.refresh_side()
+
+    def select_day(self, d: dt.date):
+        if (d.year, d.month) != (self.model.year, self.model.month):
+            self.load(d.year, d.month, select=d)
+        else:
+            self.view.selectRow(d.day - 1)
+            self.refresh_side()
+
+    def edit_segment(self, seg: dict):
+        d = dt.date.fromisoformat(seg['date'])
+        self._after(SegmentDialog(self.conn, self.model.schedule, self.model.calendar, d, seg, parent=self).exec())
+
+    def add_extra_at(self, d: dt.date, minute: int):
+        if d > today(self.conn):
+            return
+        dlg = SegmentDialog(self.conn, self.model.schedule, self.model.calendar, d, parent=self)
+        dlg.start.set_value(f'{minute // 60:02d}:{minute % 60:02d}')
+        self._after(dlg.exec())
 
     def go_today(self):
         now = today(self.conn)
@@ -228,6 +271,14 @@ class MainWindow(QMainWindow):
 
     def refresh_side(self):
         self.apply_spans()  # after a model reset the span layout may change
+        if self.week_mode():
+            d = self.current_date() or today(self.conn)
+            self.week.set_week(d, self.model.schedule, self.model.calendar)
+            end = self.week.monday + dt.timedelta(days=6)
+            fm = formats(self.conn)
+            self.month_label.setText(f'<b>{fm.d_short(self.week.monday)} – {fm.d_short(end)} {end.year}</b>')
+        else:
+            self.month_label.setText(f'<b>{self.tr(MONTHS[self.model.month - 1])} {self.model.year}</b>')
         self.totals.setText(self.model.summary())
         n = len(common.proposed(self.conn))
         self.review_btn.setText(self.tr('Review proposals ({n})').format(n=n))

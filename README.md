@@ -18,7 +18,7 @@ all settings. No personal data is shipped or stored in this repository.
 | 5 | Importers: calls CSV, Google Timeline | Done |
 | 6 | Agent: chat analysis | Done |
 | 7 | Geolocation | Done |
-| 8 | Calendar view | – |
+| 8 | Calendar view | Done |
 | 9 | Archive browser and search | – |
 | 10 | Generic `.docx`/`.xlsx` import with column mapping | – |
 | 11 | i18n | – |
@@ -127,7 +127,7 @@ Given a reference Contract/Real pair of an existing month, the regenerated docum
 Intervals with no departure yet ("open") are kept but never counted until closed. Edits that make no sense
 (e.g. a departure before the arrival, work in the future) are refused with a message and change nothing.
 
-Not in this stage: calendar view (stage 8), the schedule template editor and first-run wizard (stage 12).
+Not in this stage: the schedule template editor and first-run wizard (stage 12).
 
 ## Stage 4: background
 
@@ -189,6 +189,13 @@ last time you were seen near the office instead of the exit time.
 |---|---|
 | `clockedin/location.py` | Windows Location (WinRT `Geolocator`) in a worker thread; denied / unavailable become a clear message |
 | `clockedin/background.py` | `record_position`, `last_near_time`, `departure_time` |
+
+## Stage 8: week calendar
+
+*View → Week* (Ctrl+2; *Table* is Ctrl+1): Monday to Sunday from 00 to 24 h, the expected schedule outlined, time
+blocks coloured by activity (proposed and autofilled ones dotted), absences named in the day header, non-working
+days shaded. Click a block to edit it, double-click an empty spot to add extra hours there (rounded to 15 min),
+click a day to show it in the day panel. ◀ ▶ move by a week. (`clockedin/ui/calendar_view.py`)
 
 ## Tests
 

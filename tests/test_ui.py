@@ -185,3 +185,35 @@ def test_partial_leave_dialog(win, qapp):
     assert d.leave_hours.text() == '= 2 h'  # lunch not counted
     d.accept()
     assert win.conn.execute("SELECT permessi_min FROM day WHERE date = '2026-06-10'").fetchone()[0] == 120
+
+
+def test_week_view(win, qapp):
+    from PySide6.QtCore import QPointF
+    from PySide6.QtTest import QTest
+    db.add_segment(win.conn, dt.date(2026, 6, 16), '09:00', '13:00', 'office', 'manual', now=TODAY)
+    win.resize(1200, 800)
+    win.show()
+    win.select_day(dt.date(2026, 6, 16))
+    win.set_mode('week')
+    qapp.processEvents()
+    w = win.week
+    assert w.monday == dt.date(2026, 6, 15) and len(w.days) == 7
+    w.repaint()
+    assert len(w.blocks) == 1
+    clicked, added = [], []
+    w.segment_clicked.connect(clicked.append)
+    w.add_requested.connect(lambda d, m: added.append((d, m)))
+    w.segment_clicked.disconnect(win.edit_segment)
+    w.add_requested.disconnect(win.add_extra_at)
+    QTest.mouseClick(w, Qt.LeftButton, pos=w.blocks[0].rect.center().toPoint())
+    assert clicked and clicked[0]['start'] == '09:00'
+    col = w._col(2)  # Wednesday
+    QTest.mouseDClick(w, Qt.LeftButton, pos=QPointF(col.center().x(), w._y(20 * 60 + 7)).toPoint())
+    assert added == [(dt.date(2026, 6, 17), 20 * 60)]  # rounded to the quarter hour
+    win.shift(1)
+    assert win.week.monday == dt.date(2026, 6, 22)
+    win.shift(1)
+    win.shift(1)  # 16/6 + 3 weeks = 7/7: the table follows into July
+    assert (win.model.month, win.week.monday) == (7, dt.date(2026, 7, 6))
+    win.set_mode('table')
+    assert not win.week_mode()
