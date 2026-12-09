@@ -4,7 +4,7 @@ import pytest
 
 from clockedin import db
 from clockedin.importers import legacy_import as li
-from clockedin.importers.legacy_docx import LegacyRow, LegacySheet, read_sheet
+from clockedin.importers.legacy_docx import LegacyRow, LegacySheet
 from clockedin.rules import Calendar, load_schedule
 
 STD = [('09:00', '13:00'), ('14:00', '18:00')]

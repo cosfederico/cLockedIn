@@ -1,0 +1,205 @@
+"""Month table: one row per day, columns like the Real document (plan §7.1)."""
+import datetime as dt
+from dataclasses import dataclass, field
+
+from PySide6.QtCore import QAbstractTableModel, QCoreApplication, QModelIndex, Qt, QTimer, Signal
+from PySide6.QtGui import QBrush, QColor, QFont
+
+from clockedin import day_edit as de
+from clockedin.db import today
+from clockedin.docs import build_docx as b
+from clockedin.docs.report import month_row
+from clockedin.model import fmt_hours, to_interval, to_min, total
+from clockedin.rules import CONTRACT_KINDS, Calendar, load_schedule
+
+
+def tr(text: str) -> str:
+    return QCoreApplication.translate('MonthModel', text)
+
+
+COLUMNS = ['Date', 'Morning in', 'Morning out', 'Afternoon in', 'Afternoon out', 'Evening in', 'Evening out',
+           'Hours', 'Leave', 'Place', 'Extra']
+SLOT_COLS = {1: 'm_in', 2: 'm_out', 3: 'a_in', 4: 'a_out'}
+PLACE_COL = 9
+PLACES = {'In sede': 'Office', 'Remoto': 'Remote'}  # stored value -> UI label
+KIND_TEXT = {'ferie': 'Holiday', 'festivita': 'Public holiday', 'malattia': 'Sick', 'absence': 'Absence',
+             'permesso_full': 'Leave (full day)'}
+NO_LUNCH = '—'
+# translucent tints: readable with light and dark themes, and under the selection colour
+COLORS = {'missing': QColor(230, 60, 60, 70), 'absence': QColor(90, 140, 230, 45), 'off': QColor(128, 128, 128, 45),
+          'proposed': QColor(60, 120, 255, 80), 'autofill': QColor(255, 190, 0, 80)}
+
+
+@dataclass
+class DayRow:
+    date: dt.date
+    kind: str
+    texts: list[str]
+    state: str = ''  # '' | missing | absence | off | proposed | autofill
+    editable: bool = False
+    span_label: bool = False  # the absence label spans the morning/afternoon columns
+    future: bool = False
+    tooltip: str = ''
+    segments: list = field(default_factory=list)
+
+
+def _main_cells(main, date, schedule) -> tuple[list[str], bool]:
+    """Morning/afternoon cells for the day's main segments; second value = cells can be edited inline."""
+    if not main:
+        return [''] * 4, True
+    if len(main) > 2:
+        ref = b.schedule_intervals(schedule.standard(date) or schedule.reference())
+        closed = [to_interval(r['start'], r['end']) for r in main if r['end']]
+        m, a, _ = b.split_slots(closed, ref)
+        return [*b.pair(m), *b.pair(a)], False
+    if len(main) == 2:
+        m, a = main
+        return [m['start'], m['end'] or '', a['start'], a['end'] or ''], True
+    one = main[0]
+    win = de.lunch_window(schedule, date) or (13 * 60, 14 * 60)
+    s = to_min(one['start'])
+    if one['end'] and to_interval(one['start'], one['end'])[1] <= win[1]:
+        return [one['start'], one['end'], '', ''], True  # morning only
+    if s >= win[0]:
+        return ['', '', one['start'], one['end'] or ''], True  # afternoon only
+    if one['end']:
+        return [one['start'], NO_LUNCH, NO_LUNCH, one['end']], True  # through lunch, no break
+    return [one['start'], '', '', ''], True  # arrival recorded, still open
+
+
+class MonthModel(QAbstractTableModel):
+    error = Signal(str)
+    changed = Signal()
+
+    def __init__(self, conn, parent=None):
+        super().__init__(parent)
+        self.conn = conn
+        self.rows: list[DayRow] = []
+        self.year = self.month = 0
+        self.now = today(conn)
+
+    # --- loading ---------------------------------------------------------------------------------------
+    def load(self, year: int, month: int) -> None:
+        self.beginResetModel()
+        self.year, self.month, self.now = year, month, today(self.conn)
+        self.schedule, self.calendar = load_schedule(self.conn), Calendar.from_settings(self.conn)
+        views = b.load_month(self.conn, year, month, self.schedule, self.calendar, self.now)
+        flags = {}
+        for r in self.conn.execute("SELECT date, status FROM segment WHERE date BETWEEN ? AND ? AND status IN "
+                                   "('proposed', 'autofill_pending')", (views[0].date.isoformat(),
+                                                                        views[-1].date.isoformat())):
+            flags.setdefault(r['date'], set()).add(r['status'])
+        self.rows = [self._row(v, flags.get(v.date.isoformat(), set())) for v in views]
+        self.endResetModel()
+
+    def _row(self, v, flags) -> DayRow:
+        ds = de.day_segments(self.conn, v.date, self.schedule)
+        texts = [v.date.strftime('%a %d/%m')] + [''] * 10
+        row = DayRow(v.date, v.kind, texts, future=v.date > self.now, segments=ds.main + ds.evening)
+        absence = v.kind in b.FULL_ABSENCE
+        if absence:
+            texts[1] = tr(KIND_TEXT[v.kind])
+            row.span_label, row.state = True, 'absence'
+            closed = [to_interval(r['start'], r['end']) for r in row.segments if r['end']]
+            texts[5:7] = b.pair(sorted(closed))  # work on an absence day is shown in the evening columns
+        else:
+            texts[1:5], inline = _main_cells(ds.main, v.date, self.schedule)
+            evening = [to_interval(r['start'], r['end']) for r in ds.evening if r['end']]
+            texts[5:7] = b.pair(evening)
+            row.editable = inline and not row.future
+            if v.kind not in CONTRACT_KINDS:
+                row.state = 'off'
+        has_open = any(r['end'] is None for r in row.segments)
+        texts[7] = fmt_hours(total(v.worked)) if v.worked else ''
+        texts[8] = fmt_hours(v.permessi) if v.permessi else ''
+        texts[9] = tr(PLACES.get(v.luogo, '')) if v.luogo else ''
+        if v.date < self.now and (v.worked or v.figures.contract) and v.figures.extra:  # today isn't over yet
+            texts[10] = fmt_hours(v.figures.extra, signed=True)
+        past = v.date < self.now
+        no_times = not any(r['end'] for r in ds.main) and v.permessi < v.figures.contract
+        if past and v.kind == 'workday' and (no_times or has_open):
+            row.state, row.tooltip = 'missing', tr('Departure missing') if has_open else tr('No times recorded')
+        if 'autofill_pending' in flags:
+            row.state, row.tooltip = 'autofill', tr('Filled automatically: to review')
+        if 'proposed' in flags:
+            row.state, row.tooltip = 'proposed', tr('Proposed entries to review')
+        return row
+
+    # --- Qt model --------------------------------------------------------------------------------------
+    def rowCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(self.rows)
+
+    def columnCount(self, parent=QModelIndex()):
+        return 0 if parent.isValid() else len(COLUMNS)
+
+    def headerData(self, section, orientation, role=Qt.DisplayRole):
+        if orientation == Qt.Horizontal and role == Qt.DisplayRole:
+            return tr(COLUMNS[section])
+        return None
+
+    def data(self, index, role=Qt.DisplayRole):
+        if not index.isValid():
+            return None
+        row, col = self.rows[index.row()], index.column()
+        if role == Qt.DisplayRole:
+            return row.texts[col]
+        if role == Qt.EditRole:
+            if col == PLACE_COL:
+                return next((k for k, v in PLACES.items() if tr(v) == row.texts[col]), '')
+            return '' if row.texts[col] == NO_LUNCH else row.texts[col]
+        if role == Qt.BackgroundRole and row.state in COLORS:
+            return QBrush(COLORS[row.state])
+        if role == Qt.ForegroundRole and row.future:
+            return QBrush(QColor(140, 140, 140))
+        if role == Qt.FontRole and row.date == self.now:
+            f = QFont()
+            f.setBold(True)
+            return f
+        if role == Qt.ToolTipRole and row.tooltip:
+            return row.tooltip
+        if role == Qt.TextAlignmentRole:
+            return int(Qt.AlignVCenter | (Qt.AlignLeft if col == 0 else Qt.AlignHCenter))
+        return None
+
+    def flags(self, index):
+        f = super().flags(index)
+        if not index.isValid():
+            return f
+        row, col = self.rows[index.row()], index.column()
+        if (col in SLOT_COLS and row.editable) or (col == PLACE_COL and row.kind not in b.FULL_ABSENCE):
+            f |= Qt.ItemIsEditable
+        return f
+
+    def setData(self, index, value, role=Qt.EditRole):
+        if role != Qt.EditRole or not index.isValid():
+            return False
+        row, col = self.rows[index.row()], index.column()
+        try:
+            if col in SLOT_COLS:
+                if str(value) == self.data(index, Qt.EditRole):
+                    return False
+                de.set_cell(self.conn, row.date, SLOT_COLS[col], str(value), self.schedule, self.now)
+            elif col == PLACE_COL:
+                de.set_luogo(self.conn, row.date, value or None, self.schedule, self.calendar)
+            else:
+                return False
+        except de.EditError as e:
+            self.error.emit(f'{row.date:%d/%m}: {e}')
+            return False
+        QTimer.singleShot(0, self.reload)  # don't reset the model while the editor is still closing
+        return True
+
+    def reload(self) -> None:
+        self.load(self.year, self.month)
+        self.changed.emit()
+
+    # --- totals ----------------------------------------------------------------------------------------
+    def summary(self) -> str:
+        r = month_row(self.conn, self.year, self.month, schedule=self.schedule, calendar=self.calendar,
+                      now=self.now)
+        if r is None:
+            return tr('Month not started yet')
+        upto = f" ({tr('to')} {r.to_date:%d/%m})" if r.to_date else ''
+        return (f"{tr('Contract')} {fmt_hours(r.contratto)} · {tr('Worked')} {fmt_hours(r.lavorate)} · "
+                f"{tr('Leave')} {fmt_hours(r.permessi)} · {tr('Extra')} {fmt_hours(r.extra, signed=True)} · "
+                f"{tr('Net')} {fmt_hours(r.netto, signed=True)}{upto}")

@@ -14,7 +14,7 @@ from pathlib import Path
 from clockedin.db import get_setting, today, transaction
 from clockedin.docs import build_docx as b
 from clockedin.docs.pdf import find_soffice, to_pdf
-from clockedin.docs.report import month_row
+from clockedin.docs.report import month_row, to_markdown, year_report
 
 FOLDERS = {'puro': 'Puro', 'reale': 'Reale', 'dettaglio': 'Dettaglio'}
 SUFFIX = {'puro': '', 'reale': '_Reale', 'dettaglio': '_Dettaglio'}
@@ -63,9 +63,13 @@ def export_issues(conn, year: int, month: int, now: dt.date | None = None) -> li
     issues = [f'{dt.date.fromisoformat(r["date"]):%d/%m}: {r["n"]} da rivedere ({r["status"]})' for r in conn.execute(
         "SELECT date, status, count(*) n FROM segment WHERE date >= ? AND date < ? AND status IN "
         "('proposed', 'autofill_pending') GROUP BY date, status ORDER BY date", rng)]
+    open_days = {r['date'] for r in conn.execute(
+        'SELECT DISTINCT date FROM segment WHERE "end" IS NULL AND date >= ? AND date < ?', (rng[0], now.isoformat()))}
+    issues += [f'{dt.date.fromisoformat(d):%d/%m}: uscita mancante' for d in sorted(open_days) if d < rng[1]]
     ctx = b.month_context(conn, year, month, now)
     issues += [f'{v.date:%d/%m}: giorno lavorativo senza orari' for v in ctx.views
-               if v.kind == 'workday' and not v.future and not v.segments and not v.permessi]
+               if v.kind == 'workday' and not v.future and not v.segments and not v.permessi
+               and v.date.isoformat() not in open_days]
     return issues
 
 
@@ -113,31 +117,52 @@ def export(conn, kind: str, year: int, month: int, fmt: str = 'docx', variant: s
         doc.save(produced)
         if fmt == 'pdf':
             produced = to_pdf(produced, Path(tmp), find_soffice(get_setting(conn, 'pdf.soffice_path')))
-        moved = placed = None
-        try:
-            with transaction(conn):
-                old = conn.execute("SELECT id, version FROM document WHERE path = ? AND status != 'superato'",
-                                   (str(final),)).fetchone()
-                version = 1 + (conn.execute(
-                    'SELECT max(version) FROM document WHERE year = ? AND month = ? AND kind = ? AND format = ?'
-                    ' AND coalesce(variant, \'\') = ?', (year, month, kind, fmt, variant or '')).fetchone()[0] or 0)
-                if final.exists():  # never overwrite: the current file goes to Storico
-                    storico.mkdir(parents=True, exist_ok=True)
-                    moved = _free(storico / f'{final.stem}_v{old["version"] if old else 0}{final.suffix}')
-                    os.replace(final, moved)
-                    if old:
-                        conn.execute("UPDATE document SET status = 'superato', path = ? WHERE id = ?",
-                                     (str(moved), old['id']))
-                os.replace(produced, final)
-                placed = final
-                _register(conn, year=year, month=month, kind=kind, variant=variant, format=fmt, path=str(final),
-                          sha256=_sha256(final), version=version, status='bozza',
-                          data_snapshot=json.dumps(month_snapshot(conn, year, month, now)),
-                          settings_snapshot=json.dumps(_settings_snapshot(conn)))
-        except BaseException:
-            if placed:
-                placed.unlink(missing_ok=True)
-            if moved:
-                os.replace(moved, final)
-            raise
+        _place(conn, produced, final, storico, year=year, month=month, kind=kind, variant=variant, format=fmt,
+               data_snapshot=json.dumps(month_snapshot(conn, year, month, now)))
+    return final
+
+
+def _place(conn, produced: Path, final: Path, storico: Path, **row) -> None:
+    """Move `produced` to `final` and register it. Never overwrite: a file already at `final` goes to Storico
+    (registered one -> status 'superato'). Files and DB change together or not at all."""
+    moved = placed = None
+    try:
+        with transaction(conn):
+            old = conn.execute("SELECT id, version FROM document WHERE path = ? AND status != 'superato'",
+                               (str(final),)).fetchone()
+            version = 1 + (conn.execute(
+                'SELECT max(version) FROM document WHERE year = ? AND month IS ? AND kind = ? AND format = ?'
+                ' AND coalesce(variant, \'\') = ?', (row['year'], row['month'], row['kind'], row['format'],
+                                                    row.get('variant') or '')).fetchone()[0] or 0)
+            if final.exists():
+                storico.mkdir(parents=True, exist_ok=True)
+                moved = _free(storico / f'{final.stem}_v{old["version"] if old else 0}{final.suffix}')
+                os.replace(final, moved)
+                if old:
+                    conn.execute("UPDATE document SET status = 'superato', path = ? WHERE id = ?",
+                                 (str(moved), old['id']))
+            os.replace(produced, final)
+            placed = final
+            _register(conn, **row, path=str(final), sha256=_sha256(final), version=version, status='bozza',
+                      settings_snapshot=json.dumps(_settings_snapshot(conn)))
+    except BaseException:
+        if placed:
+            placed.unlink(missing_ok=True)
+        if moved:
+            os.replace(moved, final)
+        raise
+
+
+def export_report(conn, year: int, now: dt.date | None = None) -> Path:
+    """Yearly hours report as Markdown into Archivio/<year>/Documenti/Report/ (never overwriting)."""
+    rows = year_report(conn, year, now=now or today(conn))
+    docs = archive_root(conn) / str(year) / 'Documenti'
+    folder = docs / 'Report'
+    folder.mkdir(parents=True, exist_ok=True)
+    final = folder / f'Report_{year}.md'
+    with tempfile.TemporaryDirectory(dir=folder, prefix='.tmp-') as tmp:
+        produced = Path(tmp) / final.name
+        produced.write_text(f'# Report {year}\n\n' + to_markdown(rows), encoding='utf-8')
+        _place(conn, produced, final, docs / 'Storico', year=year, month=None, kind='report', variant=None,
+               format='md')
     return final

@@ -48,7 +48,7 @@ def month_row(conn, year: int, month: int, *, schedule: Schedule | None = None, 
     days = {r['date']: r for r in conn.execute('SELECT * FROM day WHERE date BETWEEN ? AND ?', rng)}
     segs: dict[str, list] = {}
     for s in conn.execute(f'SELECT date, start, "end" FROM segment WHERE date BETWEEN ? AND ? AND status IN '
-                          f'{COUNTED_STATUSES}', rng):
+                          f'{COUNTED_STATUSES} AND "end" IS NOT NULL', rng):
         segs.setdefault(s['date'], []).append((s['start'], s['end']))
 
     row = ReportRow(MONTHS[month - 1], to_date=last if last < month_end else None)

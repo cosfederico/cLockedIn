@@ -1,6 +1,7 @@
 """SQLite storage: schema migrations, settings, and the write helpers that enforce the data rules."""
 import datetime as dt
 import json
+from pathlib import Path
 import sqlite3
 from contextlib import contextmanager
 from zoneinfo import ZoneInfo
@@ -65,6 +66,25 @@ MIGRATIONS = [
       generated_at TEXT NOT NULL DEFAULT (datetime('now')),
       data_snapshot TEXT, settings_snapshot TEXT, note TEXT);
     CREATE INDEX document_month ON document(year, month, kind);
+    """,
+    f"""
+    CREATE TABLE segment_v3 (
+      id INTEGER PRIMARY KEY,
+      date TEXT NOT NULL,
+      start TEXT NOT NULL,
+      "end" TEXT,  -- NULL = still open: arrival recorded, departure not yet
+      activity TEXT NOT NULL,
+      note TEXT,
+      note_private INTEGER NOT NULL DEFAULT 0,
+      source TEXT NOT NULL,
+      status TEXT NOT NULL CHECK (status IN {STATUSES}),
+      evidence TEXT,
+      created_at TEXT NOT NULL DEFAULT (datetime('now')),
+      updated_at TEXT);
+    INSERT INTO segment_v3 SELECT * FROM segment;
+    DROP TABLE segment;
+    ALTER TABLE segment_v3 RENAME TO segment;
+    CREATE INDEX segment_date ON segment(date);
     """,
 ]
 
@@ -192,9 +212,12 @@ def set_day(conn, date: dt.date, kind: str, *, luogo=None, luogo_source=None, pe
                      (date.isoformat(), kind, luogo, luogo_source, permessi_min, note, int(sick_but_worked)))
 
 
-def add_segment(conn, date: dt.date, start: str, end: str, activity: str, source: str, *, status='confirmed',
-                note=None, note_private=False, evidence=None, now: dt.date | None = None) -> int:
-    to_min(start), to_min(end)
+def add_segment(conn, date: dt.date, start: str, end: str | None, activity: str, source: str, *,
+                status='confirmed', note=None, note_private=False, evidence=None, now: dt.date | None = None) -> int:
+    """end=None records an open segment (arrival known, departure not yet)."""
+    to_min(start)
+    if end is not None and to_min(end) == to_min(start):
+        raise ValueError('a segment needs different start and end times')
     if date > (now or today(conn)):
         raise ValueError(f'{date}: work cannot be recorded in the future')  # plan §2.5
     if not activity:
@@ -207,3 +230,46 @@ def add_segment(conn, date: dt.date, start: str, end: str, activity: str, source
             ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
             (date.isoformat(), start, end, activity, note, int(note_private), source, status,
              evidence and json.dumps(evidence))).lastrowid
+
+
+SEGMENT_FIELDS = ('start', 'end', 'activity', 'note', 'note_private', 'status')
+
+
+def update_segment(conn, segment_id: int, **fields) -> None:
+    """Change some fields of a segment; same validation as add_segment."""
+    if unknown := set(fields) - set(SEGMENT_FIELDS):
+        raise ValueError(f'cannot update {sorted(unknown)}')
+    row = conn.execute('SELECT * FROM segment WHERE id = ?', (segment_id,)).fetchone()
+    if row is None:
+        raise LookupError(f'segment {segment_id} not found')
+    merged = {**dict(row), **fields}
+    to_min(merged['start'])
+    if merged['end'] is not None and to_min(merged['end']) == to_min(merged['start']):
+        raise ValueError('a segment needs different start and end times')
+    if merged['status'] not in STATUSES:
+        raise ValueError(f'unknown status {merged["status"]!r}')
+    if not merged['activity']:
+        raise ValueError('activity required')
+    sets = ', '.join(f'"{k}" = ?' for k in fields)
+    with transaction(conn):
+        conn.execute(f"UPDATE segment SET {sets}, updated_at = datetime('now') WHERE id = ?",
+                     (*fields.values(), segment_id))
+
+
+def delete_segment(conn, segment_id: int) -> None:
+    with transaction(conn):
+        conn.execute('DELETE FROM segment WHERE id = ?', (segment_id,))
+
+
+def backup(conn, folder: Path, keep: int = 30, day: dt.date | None = None) -> Path:
+    """Daily copy of the DB (one per day, the newest `keep` are kept). Uses SQLite's online backup."""
+    folder.mkdir(parents=True, exist_ok=True)
+    target = folder / f'clockedin-{(day or dt.date.today()).isoformat()}.db'
+    dest = sqlite3.connect(target)
+    try:
+        conn.backup(dest)
+    finally:
+        dest.close()
+    for old in sorted(folder.glob('clockedin-*.db'))[:-keep]:
+        old.unlink()
+    return target

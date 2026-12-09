@@ -68,7 +68,7 @@ def load_month(conn, year: int, month: int, schedule: Schedule, calendar: Calend
     days = {r['date']: r for r in conn.execute('SELECT * FROM day WHERE date BETWEEN ? AND ?', rng)}
     segs: dict[str, list[Seg]] = {}
     for s in conn.execute(f'SELECT * FROM segment WHERE date BETWEEN ? AND ? AND status IN {COUNTED_STATUSES}'
-                          ' ORDER BY date, start', rng):
+                          ' AND "end" IS NOT NULL ORDER BY date, start', rng):
         segs.setdefault(s['date'], []).append(Seg(s['start'], s['end'], s['activity'], s['note'],
                                                   bool(s['note_private']), s['source'], s['evidence']))
     out = []

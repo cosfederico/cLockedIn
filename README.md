@@ -13,7 +13,7 @@ all settings. No personal data is shipped or stored in this repository.
 | 0 | Minimal legacy `.docx` reader | Done |
 | 1 | Core + migration: DB, rules, interval math, legacy import, report | Done |
 | 2 | Document generation (Pure / Real / Detail, DOCX + PDF) | Done |
-| 3 | Main UI | – |
+| 3 | Main UI | Done |
 | 4 | Background: tray, autostart, prompts, autofill | – |
 | 5 | Importers: calls CSV, Google Timeline | – |
 | 6 | Agent: chat analysis | – |
@@ -34,6 +34,17 @@ python -m venv .venv
 .venv\Scripts\python -m pip install -e .[dev]
 .venv\Scripts\python -m pytest
 ```
+
+## Run
+
+```
+.venv\Scripts\python -m clockedin            # or `clockedin` once installed with pip
+.venv\Scripts\python -m clockedin --db x.db  # use another database file
+```
+
+Data lives in `%APPDATA%\cLockedIn\clockedin.db`, with a daily backup in `%APPDATA%\cLockedIn\backup\`
+(last 30 kept). On first run a Mon–Fri 09:00–13:00 / 14:00–18:00 schedule is created; set your name and
+surname in *File → Settings* before exporting documents.
 
 ## Stage 0: legacy `.docx` reader
 
@@ -100,6 +111,22 @@ variant (`_Dettaglio_interno`, "uso interno") shows everything.
 
 Given a reference Pure/Real pair of an existing month, the regenerated documents match it cell by cell
 (text, merges, TOT), including fonts, title, margins and column proportions (see Tests).
+
+## Stage 3: main window
+
+| Module | What |
+|---|---|
+| `clockedin/day_edit.py` | Editing operations, independent of the UI and validated, each in one transaction: arrival (an open interval until the departure), departure (closing a live arrival assumes the schedule's lunch break), inline morning/afternoon cell edits, lunch helper (start + duration, or skipped), absences over a date range (weekends skipped, public holidays kept, partial permesso in hours, sick-but-worked), place, extra hours, clear day |
+| `clockedin/ui/main_window.py` | Month navigation, the day table with the Real-document columns and inline editing (times, place), context menu and *Day* menu (absence, lunch, extra hours, clear), totals line (contract, worked, leave, extra, net to date), *File* menu (import timesheets with preview, export month with the export gate, hours report, backup, settings) |
+| `clockedin/ui/month_model.py` | Table model. Row tints: missing times (red), absence (blue), non-working day (grey), proposed (blue), autofilled (yellow); future days greyed and read-only; today bold |
+| `clockedin/ui/day_panel.py` | Selected day: its intervals with activity, source, status and note; add / edit / delete / confirm; a 24 h timeline with the expected schedule outlined |
+| `clockedin/ui/dialogs.py` | Extra hours / interval (live *day extra before → after*), absence, lunch, export (DOCX, or PDF when LibreOffice is available), import preview, settings, hours report |
+
+Intervals with no departure yet ("open") are kept but never counted until closed. Edits that make no sense
+(e.g. a departure before the arrival, work in the future) are refused with a message and change nothing.
+
+Not in this stage: tray, reminders and autostart (stage 4), calendar view (stage 8), the schedule template
+editor and first-run wizard (stage 12).
 
 ## Tests
 

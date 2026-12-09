@@ -86,3 +86,23 @@ def test_detail_variants_and_export_gate(conn):
     assert '02/07: 1 da rivedere (proposed)' in issues
     assert '03/07: giorno lavorativo senza orari' in issues
     assert not any(i.startswith('01/07') for i in issues)
+
+
+def test_report_export_and_backup(conn, tmp_path):
+    first = store.export_report(conn, 2026, now=NOW)
+    assert first.read_text(encoding='utf-8').startswith('# Report 2026')
+    store.export_report(conn, 2026, now=NOW)
+    assert [(r['kind'], r['version'], r['status']) for r in docs(conn)] == [('report', 1, 'superato'),
+                                                                             ('report', 2, 'bozza')]
+    for day in range(1, 5):
+        db.backup(conn, tmp_path / 'bk', keep=3, day=dt.date(2026, 1, day))
+    assert sorted(p.name for p in (tmp_path / 'bk').iterdir()) == [
+        'clockedin-2026-01-02.db', 'clockedin-2026-01-03.db', 'clockedin-2026-01-04.db']
+    assert db.connect(str(tmp_path / 'bk' / 'clockedin-2026-01-04.db')).execute(
+        'SELECT count(*) FROM segment').fetchone()[0] == 1
+
+
+def test_export_gate_open_segment(conn):
+    db.add_segment(conn, dt.date(2026, 7, 6), '09:00', None, 'office', 'manual', now=NOW)
+    issues = store.export_issues(conn, 2026, 7, now=NOW)
+    assert '06/07: uscita mancante' in issues and not any(i.startswith('06/07: giorno') for i in issues)
