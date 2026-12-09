@@ -16,7 +16,7 @@ all settings. No personal data is shipped or stored in this repository.
 | 3 | Main UI | Done |
 | 4 | Background: tray, autostart, prompts, autofill | Done |
 | 5 | Importers: calls CSV, Google Timeline | Done |
-| 6 | Agent: chat analysis | – |
+| 6 | Agent: chat analysis | Done |
 | 7 | Geolocation | – |
 | 8 | Calendar view | – |
 | 9 | Archive browser and search | – |
@@ -156,6 +156,26 @@ document).
 | `clockedin/ui/review.py` | Import dialog (period, place option) and the review screen (check, accept, reject, edit) |
 
 All thresholds are settings (`import.calls.*`, `import.timeline.*`, `office.*`).
+
+## Stage 6: chat analysis
+
+*Import → Chat to analyse* reads a WhatsApp export (iOS or Android, any date order, 12/24 h, voice-note
+transcripts) or a Teams JSON export, asks which author is you (remembered), the period and the provider, and shows
+how much would be sent. A pre-filter keeps only your messages outside the expected schedule (sessions of 2+
+messages, or 1 with a work keyword) with 30 min of context, plus work-keyword messages inside the schedule (e.g. a
+skipped lunch); **everything else never leaves the computer**. Before the first send of a file to a provider the
+app asks for confirmation, naming the provider and the size. Findings come back as proposals in the review screen.
+
+| Module | What |
+|---|---|
+| `clockedin/agent/chats.py` | Chat parsers and "me" detection (Teams `mine`, configured names, `Tu`/`You`) |
+| `clockedin/agent/prefilter.py` | Out-of-hours sessions, context, keywords; chunks split between days with each day's schedule in a header |
+| `clockedin/agent/prompt.txt` | The prompt (editable), filled from the settings: name, schedule, variations. No personal data in it |
+| `clockedin/agent/providers.py` | Claude Code CLI (no tools, no MCP, no saved session), Codex CLI (read-only), Gemini CLI, any OpenAI-compatible endpoint (OpenAI, Azure, Ollama, LM Studio…). CLIs run in an empty temporary folder. The API key is stored in Windows Credential Manager (`keyring`), never in the database |
+| `clockedin/agent/run.py` | Pipeline: parallel parts (default 2), cancellable, one failed part doesn't lose the others; answers are checked (period, real times, known activity) before becoming proposals; messages are kept in the database for search |
+| `clockedin/ui/agent_dialog.py` | The dialog with live size estimate, privacy confirmation and progress |
+
+Settings → *Chat analysis*: provider, endpoint, model, API key, your names in chats, parallel parts.
 
 ## Tests
 

@@ -7,7 +7,7 @@ from PySide6.QtCore import QDate, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox,
-                               QTableWidget, QTableWidgetItem, QTextBrowser, QVBoxLayout, QWidget)
+                               QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser, QVBoxLayout, QWidget)
 
 from clockedin import day_edit as de
 from clockedin.archive import store
@@ -375,7 +375,10 @@ class SettingsDialog(QDialog):
         super().__init__(parent)
         self.conn = conn
         self.setWindowTitle(self.tr('Settings'))
-        form = QFormLayout(self)
+        outer = QVBoxLayout(self)
+        self.tabs = QTabWidget()
+        outer.addWidget(self.tabs)
+        form = self.tab(self.tr('General'))
         self.first = QLineEdit(get_setting(conn, 'user.first_name'))
         self.surname = QLineEdit(get_setting(conn, 'user.surname'))
         self.archive = QLineEdit(str(store.archive_root(conn)))
@@ -408,6 +411,7 @@ class SettingsDialog(QDialog):
                                 if get_setting(conn, 'office.lat') is not None else '')
         self.office.setPlaceholderText(self.tr('latitude, longitude — e.g. 45.4642, 9.1900'))
         form.addRow(self.tr('Office position'), self.office)
+        form = self.tab(self.tr('Background'))
         self.checks = {}
         for key, label in (('autostart', 'Start with Windows (in the tray)'),
                            ('reminders.enabled', 'Remind me to record arrival and departure'),
@@ -417,8 +421,41 @@ class SettingsDialog(QDialog):
             box.setChecked(bool(get_setting(conn, key)))
             self.checks[key] = box
             form.addRow('', box)
-        form.addRow(_buttons(self))
-        self.resize(560, 0)
+        self._agent_tab()
+        outer.addWidget(_buttons(self))
+        self.resize(620, 0)
+
+    def tab(self, title: str) -> QFormLayout:
+        page = QWidget()
+        self.tabs.addTab(page, title)
+        return QFormLayout(page)
+
+    def _agent_tab(self):
+        from clockedin.agent import providers
+        form = self.tab(self.tr('Chat analysis'))
+        self.provider = QComboBox()
+        self.provider.addItem(self.tr('Automatic (first available)'), '')
+        for name in providers.detect():
+            self.provider.addItem(providers.LABELS[name], name)
+        self.provider.setCurrentIndex(max(0, self.provider.findData(get_setting(self.conn, 'agent.provider'))))
+        self.base_url = QLineEdit(get_setting(self.conn, 'agent.base_url'))
+        self.model = QLineEdit(get_setting(self.conn, 'agent.model'))
+        self.model.setPlaceholderText(self.tr('e.g. llama3.1 (Ollama) or gpt-4o-mini'))
+        self.api_key = QLineEdit()
+        self.api_key.setEchoMode(QLineEdit.Password)
+        self.api_key.setPlaceholderText(self.tr('stored in Windows Credential Manager; empty = unchanged'))
+        self.aliases = QLineEdit(', '.join(get_setting(self.conn, 'user.chat_aliases')))
+        self.aliases.setPlaceholderText(self.tr('your name as it appears in chat exports, comma separated'))
+        self.parallel = QSpinBox()
+        self.parallel.setRange(1, 8)
+        self.parallel.setValue(get_setting(self.conn, 'agent.parallel'))
+        form.addRow(QLabel(self.tr('Chats are only sent after you confirm, each time a new file or provider is used.')))
+        form.addRow(self.tr('Provider'), self.provider)
+        form.addRow(self.tr('Endpoint (OpenAI-compatible)'), self.base_url)
+        form.addRow(self.tr('Model'), self.model)
+        form.addRow(self.tr('API key'), self.api_key)
+        form.addRow(self.tr('Your names in chats'), self.aliases)
+        form.addRow(self.tr('Parts analysed in parallel'), self.parallel)
 
     def _with_browse(self, edit: QLineEdit, folder: bool) -> QWidget:
         w = QWidget()
@@ -460,8 +497,18 @@ class SettingsDialog(QDialog):
                            ('display.date_format', self.date_format.currentData()),
                            ('display.time_format', self.time_format.currentData()),
                            ('office.lat', office[0]), ('office.lon', office[1]),
-                           *((k, box.isChecked()) for k, box in self.checks.items())):
+                           *((k, box.isChecked()) for k, box in self.checks.items()),
+                           ('agent.provider', self.provider.currentData()),
+                           ('agent.base_url', self.base_url.text().strip()), ('agent.model', self.model.text().strip()),
+                           ('agent.parallel', self.parallel.value()),
+                           ('user.chat_aliases', [a.strip() for a in self.aliases.text().split(',') if a.strip()])):
             set_setting(self.conn, key, value)
+        if self.api_key.text():
+            from clockedin.agent import providers
+            try:
+                providers.set_api_key(self.api_key.text())
+            except Exception as e:  # no credential store: say so, never fall back to plain text
+                QMessageBox.warning(self, self.windowTitle(), self.tr('The API key could not be stored: ') + str(e))
         super().accept()
 
 

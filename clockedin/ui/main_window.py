@@ -111,7 +111,8 @@ class MainWindow(QMainWindow):
         import_menu = QMenu(import_btn)
         for text, slot in ((self.tr('Timesheets (.docx)…'), self.import_legacy),
                            (self.tr('Phone calls (CSV)…'), lambda: self.import_evidence('calls')),
-                           (self.tr('Google Timeline (JSON)…'), lambda: self.import_evidence('timeline'))):
+                           (self.tr('Google Timeline (JSON)…'), lambda: self.import_evidence('timeline')),
+                           (self.tr('Chat to analyse (WhatsApp, Teams)…'), self.import_chat)):
             import_menu.addAction(text, slot)
         import_btn.setMenu(import_menu)
         nav.addWidget(import_btn)
@@ -305,6 +306,25 @@ class MainWindow(QMainWindow):
                 self.review()
             else:
                 QMessageBox.information(self, self.tr('Import'), self.tr('Nothing new to review.'))
+
+    def import_chat(self):
+        from clockedin.ui.agent_dialog import ChatImportDialog
+        folder = get_setting(self.conn, 'import.last_dir') or ''
+        path, _ = QFileDialog.getOpenFileName(self, self.tr('Chat export'), folder, 'Chat (*.txt *.json)')
+        if not path:
+            return
+        set_setting(self.conn, 'import.last_dir', str(Path(path).parent))
+        try:
+            d = ChatImportDialog(self.conn, path, self.model.schedule, self.model.calendar, parent=self)
+        except (ValueError, OSError) as e:
+            QMessageBox.warning(self, self.tr('Chat'), str(e))
+            return
+        if d.exec():
+            self._after(True)
+            if d.saved:
+                self.review()
+            else:
+                QMessageBox.information(self, self.tr('Chat'), self.tr('No out-of-hours work found.'))
 
     def review(self):
         ReviewDialog(self.conn, self.model.schedule, self.model.calendar, parent=self).exec()

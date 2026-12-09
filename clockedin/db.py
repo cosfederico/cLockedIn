@@ -123,6 +123,13 @@ MIGRATIONS = [
       provider TEXT, started_at TEXT NOT NULL DEFAULT (datetime('now')), params TEXT,
       proposals INTEGER NOT NULL DEFAULT 0, accepted INTEGER NOT NULL DEFAULT 0, rejected INTEGER NOT NULL DEFAULT 0);
     """,
+    """
+    -- imported chat messages, kept for search and re-analysis without re-parsing: plan §9bis.2
+    CREATE TABLE message (
+      id INTEGER PRIMARY KEY, source_file_id INTEGER NOT NULL REFERENCES source_file(id) ON DELETE CASCADE,
+      ts TEXT NOT NULL, author TEXT, is_me INTEGER NOT NULL DEFAULT 0, text TEXT NOT NULL);
+    CREATE INDEX message_source ON message(source_file_id, ts);
+    """,
 ]
 
 DEFAULT_SETTINGS = {
@@ -178,6 +185,20 @@ DEFAULT_SETTINGS = {
     'import.calls.min_piece_s': 60,  # a piece cut at a schedule boundary must last this long (18:00:50 -> nothing)
     'import.timeline.min_after_end_min': 10,  # office departure counts only from this long after the schedule end
     'import.last_dir': None,
+    # chat analysis (plan §9.3)
+    'user.chat_aliases': [],  # names that mean "me" in chat exports
+    'agent.provider': '',  # '' = first detected: claude, codex, gemini, then the HTTP endpoint
+    'agent.base_url': 'http://localhost:11434/v1',  # OpenAI-compatible endpoint (default: local Ollama)
+    'agent.model': '',
+    'agent.parallel': 2,
+    'agent.timeout_s': 900,
+    'agent.chunk_kb': 60,
+    'agent.context_min': 30,  # messages kept around each out-of-hours session
+    'agent.session_gap_min': 30,
+    'agent.keywords': ['pranzo', 'pranzato', 'ancora in ufficio', 'sto lavorando', 'lavoro ancora', 'treno',
+                       'deploy', 'consegna', 'scadenza', 'riunione', 'call', 'lunch', 'still working',
+                       'working late', 'deadline', 'meeting'],
+    'agent.approved': [],  # "<source sha256>:<provider>" the user agreed to send
     'export.last_dir': None,  # folder chosen in the last export save dialog
     'archive.root': None,  # None = Documents\cLockedIn\Archivio
     'pdf.soffice_path': None,  # None = auto-detect LibreOffice
