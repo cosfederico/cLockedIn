@@ -2,6 +2,7 @@
 import datetime as dt
 import json
 import sqlite3
+from contextlib import contextmanager
 from zoneinfo import ZoneInfo
 
 from clockedin.model import to_min
@@ -67,10 +68,28 @@ def connect(path: str = ':memory:') -> sqlite3.Connection:
     conn.execute('PRAGMA foreign_keys = ON')
     version = conn.execute('PRAGMA user_version').fetchone()[0]
     for v, ddl in enumerate(MIGRATIONS[version:], version + 1):
-        with conn:
-            conn.executescript(ddl)
-            conn.execute(f'PRAGMA user_version = {v}')
+        try:  # each migration and its version bump commit together, or not at all
+            conn.executescript(f'BEGIN; {ddl}; PRAGMA user_version = {v}; COMMIT;')
+        except sqlite3.Error:
+            conn.rollback()
+            conn.close()
+            raise
     return conn
+
+
+@contextmanager
+def transaction(conn):
+    """All writes inside commit together or are rolled back on any error. Nested blocks join the outer one."""
+    if conn.in_transaction:
+        yield conn
+        return
+    conn.execute('BEGIN')
+    try:
+        yield conn
+    except BaseException:
+        conn.rollback()
+        raise
+    conn.commit()
 
 
 def get_setting(conn, key: str):
@@ -79,7 +98,7 @@ def get_setting(conn, key: str):
 
 
 def set_setting(conn, key: str, value) -> None:
-    with conn:
+    with transaction(conn):
         conn.execute('INSERT INTO settings VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value',
                      (key, json.dumps(value)))
 
@@ -96,7 +115,7 @@ def _check_intervals(intervals) -> str:
 
 
 def add_template(conn, name: str, note: str | None = None) -> int:
-    with conn:
+    with transaction(conn):
         return conn.execute('INSERT INTO schedule_template (name, note) VALUES (?, ?)', (name, note)).lastrowid
 
 
@@ -106,7 +125,7 @@ def add_rule(conn, template_id: int, weekdays, intervals, *, name=None, is_base=
         raise ValueError(f'weekdays must be 0..6: {weekdays}')
     if is_base and scope != 'contract':
         raise ValueError('the base schedule is contract scope')
-    with conn:
+    with transaction(conn):
         return conn.execute(
             'INSERT INTO schedule_rule (template_id, name, is_base, weekdays, valid_from, valid_to, intervals,'
             ' scope, show, sort) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
@@ -116,7 +135,7 @@ def add_rule(conn, template_id: int, weekdays, intervals, *, name=None, is_base=
 
 
 def set_override(conn, date: dt.date, scope: str, intervals, show=True, note=None) -> None:
-    with conn:
+    with transaction(conn):
         conn.execute('INSERT OR REPLACE INTO day_schedule_override VALUES (?, ?, ?, ?, ?)',
                      (date.isoformat(), scope, _check_intervals(intervals), int(show), note))
 
@@ -127,7 +146,7 @@ def set_day(conn, date: dt.date, kind: str, *, luogo=None, luogo_source=None, pe
         raise ValueError(f'unknown day kind {kind!r}')
     if permessi_min < 0:
         raise ValueError('permessi_min < 0')
-    with conn:
+    with transaction(conn):
         conn.execute('INSERT OR REPLACE INTO day VALUES (?, ?, ?, ?, ?, ?, ?)',
                      (date.isoformat(), kind, luogo, luogo_source, permessi_min, note, int(sick_but_worked)))
 
@@ -141,7 +160,7 @@ def add_segment(conn, date: dt.date, start: str, end: str, activity: str, source
         raise ValueError('activity required')
     if status not in STATUSES:
         raise ValueError(f'unknown status {status!r}')
-    with conn:
+    with transaction(conn):
         return conn.execute(
             'INSERT INTO segment (date, start, "end", activity, note, note_private, source, status, evidence)'
             ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',

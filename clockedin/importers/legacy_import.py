@@ -10,7 +10,7 @@ from pathlib import Path
 
 from clockedin import db
 from clockedin.importers.legacy_docx import LegacySheet
-from clockedin.model import total
+from clockedin.model import to_min, total
 from clockedin.rules import Calendar, Schedule, Times, default_kind, intervals_of
 
 LABEL_KINDS = {'FERIE': 'ferie', 'FESTIVITA': 'festivita', 'FESTIVO': 'festivita', 'MALATTIA': 'malattia',
@@ -72,7 +72,14 @@ def prepare(sheets: list[LegacySheet], schedule: Schedule, calendar: Calendar, c
 
 def _plan_row(r, name, schedule, calendar, cutoff, flags) -> DayPlan:
     contract = total(intervals_of(schedule.contract(r.date)))
-    segs, permessi = list(r.intervals), r.permessi_min or 0
+    permessi = r.permessi_min or 0
+    segs = []
+    for s, e in r.intervals:
+        try:
+            to_min(s), to_min(e)
+            segs.append((s, e))
+        except ValueError:
+            flags.append(Flag('invalid_time', r.date, f'{name}: invalid time {s}-{e}, interval skipped'))
     if r.label is not None:
         kind = LABEL_KINDS.get(_norm(r.label))
         if kind is None:
@@ -98,13 +105,15 @@ def _plan_row(r, name, schedule, calendar, cutoff, flags) -> DayPlan:
 
 
 def save(conn, prepared: Prepared, cutoff: dt.date) -> None:
-    """Write the prepared days. Re-importing replaces earlier imported segments of those days; manual ones stay."""
-    for d in prepared.days:
-        if d.date >= cutoff and d.kind in ('workday', 'weekend') and not d.permessi_min:
-            continue  # future day with no planned absence: store nothing
-        db.set_day(conn, d.date, d.kind, luogo=d.luogo, luogo_source=d.luogo and 'import', permessi_min=d.permessi_min)
-        with conn:
+    """Write the prepared days in one transaction: on any error nothing is written and the DB is unchanged.
+    Re-importing replaces earlier imported segments of those days; manual ones stay."""
+    with db.transaction(conn):
+        for d in prepared.days:
+            if d.date >= cutoff and d.kind in ('workday', 'weekend') and not d.permessi_min:
+                continue  # future day with no planned absence: store nothing
+            db.set_day(conn, d.date, d.kind, luogo=d.luogo, luogo_source=d.luogo and 'import',
+                       permessi_min=d.permessi_min)
             conn.execute("DELETE FROM segment WHERE date = ? AND source = 'migration'", (d.date.isoformat(),))
-        for s, e in d.segments:
-            db.add_segment(conn, d.date, s, e, 'office' if d.luogo == 'In sede' else 'remote', 'migration',
-                           now=cutoff)
+            for s, e in d.segments:
+                db.add_segment(conn, d.date, s, e, 'office' if d.luogo == 'In sede' else 'remote', 'migration',
+                               now=cutoff)

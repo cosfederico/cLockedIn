@@ -38,3 +38,26 @@ def test_day_and_rule_validation():
         db.add_rule(conn, t, [0], [('09:00', '13:00')], is_base=True, scope='real')
     with pytest.raises(ValueError):
         db.add_rule(conn, t, [7], [('09:00', '13:00')])
+
+
+def test_transaction_rolls_back_and_nests():
+    conn = db.connect()
+    with pytest.raises(RuntimeError):
+        with db.transaction(conn):
+            db.set_day(conn, dt.date(2026, 1, 2), 'ferie')  # helper's own block joins the outer one
+            raise RuntimeError
+    assert conn.execute('SELECT count(*) FROM day').fetchone()[0] == 0
+    db.set_day(conn, dt.date(2026, 1, 2), 'ferie')
+    assert not conn.in_transaction  # standalone helper call commits
+
+
+def test_failed_migration_leaves_db_unchanged(tmp_path, monkeypatch):
+    path = str(tmp_path / 'x.db')
+    db.connect(path).close()
+    monkeypatch.setattr(db, 'MIGRATIONS', db.MIGRATIONS + ['CREATE TABLE extra (x); CREATE TABLE broken ('])
+    with pytest.raises(Exception):
+        db.connect(path)
+    monkeypatch.undo()
+    conn = db.connect(path)
+    assert conn.execute('PRAGMA user_version').fetchone()[0] == len(db.MIGRATIONS)
+    assert conn.execute("SELECT count(*) FROM sqlite_master WHERE name = 'extra'").fetchone()[0] == 0

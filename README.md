@@ -78,8 +78,11 @@ Legacy import rules (plan §9.4bis). Doubtful rows are imported and **flagged**,
 | two files for the same month | the more complete one is used | `duplicate_month` |
 | malformed / out-of-sequence date, TOT ≠ rows | imported as read | `date_typo`, `date_gap`, `tot_mismatch` |
 | days from today on | segments skipped, absences kept | – |
+| invalid time in a cell (e.g. `25:00`) | that interval skipped, rest of the day imported | `invalid_time` |
 
-Re-importing replaces previously imported segments of those days; manual entries stay.
+Saving is a single transaction (`db.transaction`): if anything fails, nothing is written and the DB is
+unchanged. Bad data in a row is flagged and skipped instead of stopping the import. Re-importing replaces
+previously imported segments of those days; manual entries stay. Schema migrations are atomic too.
 
 ## Tests
 
