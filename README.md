@@ -103,7 +103,9 @@ including fonts, title, margins and column proportions when the page is set to L
 
 ## Tests
 
-- `examples/` holds the reference August 2026 Pure and Real documents; the tests always use them.
+- `examples/` holds the first user's reference August 2026 Pure and Real documents. It is **local only**
+  (git-ignored, never committed); set `CLOCKEDIN_EXAMPLES_DIR` to use another folder. Tests that need it are
+  skipped when it is missing.
 - Tests on the private 2026 history read files under `CLOCKEDIN_HISTORY_DIR`
   (no default) and are skipped when it is not there.
   This data is a test fixture only and is never bundled with the app. The smoke test imports it and
