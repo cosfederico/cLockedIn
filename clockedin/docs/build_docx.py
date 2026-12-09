@@ -422,7 +422,7 @@ def build_detail(conn, year: int, month: int, variant: str = 'employer', now: dt
     title = render_pattern(conn, get_setting(conn, 'doc.detail_title_pattern'), year, month)
     d = new_document(f, title + (' — uso interno' if internal else ''))
     head = ['Dalle', 'Alle', 'Durata', 'Tipo attività', 'Note'] + (['Fonte', 'Evidenza'] if internal else [])
-    weights = [1, 1, 1, 2, 4] + ([1.5, 3] if internal else [])
+    weights = [1, 1, 1.4, 2, 4] + ([1.5, 3] if internal else [])
     all_days = get_setting(conn, 'doc.detail.all_days')
     by_activity, by_source, month_extra = {}, {}, 0
     for v in ctx.views:
