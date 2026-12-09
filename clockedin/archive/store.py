@@ -181,3 +181,57 @@ def export_report(conn, year: int, now: dt.date | None = None) -> Path:
         _place(conn, produced, final, docs / 'Storico', year=year, month=None, kind='report', variant=None,
                format='md')
     return final
+
+
+STATUSES = ('bozza', 'definitivo', 'inviato')
+
+
+def set_status(conn, doc_id: int, status: str, sent_to: str | None = None) -> None:
+    """Mark a document final or sent (the app never sends anything itself)."""
+    if status not in STATUSES:
+        raise ValueError(f'unknown status {status!r}')
+    with transaction(conn):
+        conn.execute("UPDATE document SET status = ?, sent_at = CASE WHEN ? = 'inviato' THEN datetime('now') "
+                     'ELSE sent_at END, sent_to = coalesce(?, sent_to) WHERE id = ?',
+                     (status, status, sent_to, doc_id))
+
+
+def restore_file(conn, doc_id: int) -> Path:
+    """Make an old version current again: its file is copied back, byte for byte, as a new version."""
+    doc = conn.execute('SELECT * FROM document WHERE id = ?', (doc_id,)).fetchone()
+    src = Path(doc['path'])
+    if not src.is_file():
+        raise ValueError(f'file not found: {src}')
+    current = conn.execute("SELECT path FROM document WHERE year = ? AND month IS ? AND kind = ? AND format = ? AND "
+                           "coalesce(variant, '') = ? AND status != 'superato' ORDER BY version DESC",
+                           (doc['year'], doc['month'], doc['kind'], doc['format'], doc['variant'] or '')).fetchone()
+    if current is None:
+        raise ValueError('no current version to replace')
+    final = Path(current['path'])
+    with tempfile.TemporaryDirectory(dir=final.parent, prefix='.tmp-') as tmp:
+        produced = Path(tmp) / final.name
+        shutil.copy2(src, produced)
+        _place(conn, produced, final, final.parent.parent / 'Storico', year=doc['year'], month=doc['month'],
+               kind=doc['kind'], variant=doc['variant'], format=doc['format'], data_snapshot=doc['data_snapshot'],
+               note=f'restored from version {doc["version"]}')
+    return final
+
+
+def add_external(conn, path: Path, year: int, month: int | None, sent: bool = False) -> Path:
+    """Copy an existing document (e.g. one made before using the app) into Archivio/<year>/Documenti/Esterni."""
+    fmt = path.suffix.lower().lstrip('.')
+    if fmt not in ('docx', 'pdf', 'md'):
+        raise ValueError(f'{path.name}: only .docx, .pdf and .md documents')
+    folder = archive_root(conn) / str(year) / 'Documenti' / 'Esterni'
+    folder.mkdir(parents=True, exist_ok=True)
+    target = _free(folder / path.name)
+    shutil.copy2(path, target)
+    try:
+        with transaction(conn):
+            _register(conn, year=year, month=month, kind='esterno', variant=None,
+                      format=fmt, path=str(target), sha256=_sha256(target), version=1,
+                      status='inviato' if sent else 'definitivo', note=f'added from {path}')
+    except BaseException:
+        target.unlink(missing_ok=True)
+        raise
+    return target

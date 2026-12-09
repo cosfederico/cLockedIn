@@ -8,7 +8,7 @@ import json
 from dataclasses import dataclass
 
 from clockedin import day_edit as de
-from clockedin.db import get_setting, set_setting, transaction
+from clockedin.db import get_setting, origin, set_setting, transaction
 from clockedin.docs.build_docx import hhmm, schedule_intervals
 from clockedin.rules import Calendar, Schedule, default_kind
 
@@ -115,8 +115,8 @@ def autofill_arrival(conn, day: dt.date, at: str, schedule: Schedule, calendar: 
     st = day_status(conn, day, schedule, calendar)
     if not st.workday or st.has_arrival:
         return False
-    de._add(conn, day, at, None, de._activity(conn, day), day)
-    with transaction(conn):
+    with origin(conn, 'autofill'), transaction(conn):
+        de._add(conn, day, at, None, de._activity(conn, day), day)
         conn.execute("UPDATE segment SET source = 'autofill', status = 'autofill_pending' WHERE date = ? AND "
                      '"end" IS NULL', (day.isoformat(),))
     return True
@@ -128,7 +128,7 @@ def close_open(conn, day: dt.date, at: str, schedule: Schedule, mark_autofill: b
     if not main or main[-1]['end'] is not None:
         return False
     before = {r['id'] for r in conn.execute('SELECT id FROM segment WHERE date = ?', (day.isoformat(),))}
-    with transaction(conn):
+    with origin(conn, 'autofill' if mark_autofill else 'user'), transaction(conn):
         de.set_departure(conn, day, at, schedule, day)
         if mark_autofill:
             changed = [main[-1]['id']] + [r['id'] for r in conn.execute(
@@ -169,7 +169,8 @@ def record_position(conn, now: dt.datetime, distance_m: float, schedule: Schedul
     if kind != 'workday' or (row and row['luogo_source'] == 'manual'):
         return None
     place = 'In sede' if near or last_near_time(conn, day) else 'Remoto'
-    de._upsert_day(conn, day, schedule, calendar, luogo=place, luogo_source='geolocation')
+    with origin(conn, 'geolocation'):
+        de._upsert_day(conn, day, schedule, calendar, luogo=place, luogo_source='geolocation')
     return place
 
 

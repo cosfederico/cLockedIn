@@ -1,0 +1,152 @@
+"""Archive queries (plan §9bis.3): month overview, stale documents, extra pieces and days across any period,
+global search, integrity check."""
+import calendar as _cal
+import datetime as dt
+import hashlib
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+from clockedin.archive.store import archive_root, month_snapshot
+from clockedin.db import today
+from clockedin.docs import build_docx as b
+from clockedin.docs.report import MONTHS, month_row
+from clockedin.rules import Calendar, load_schedule
+
+
+def is_stale(conn, doc) -> bool:
+    """The month's data changed since this document was generated."""
+    if not doc['data_snapshot'] or doc['month'] is None:
+        return False
+    snap = json.loads(doc['data_snapshot'])
+    return snap.get('hash') != month_snapshot(conn, doc['year'], doc['month'], today(conn))['hash']
+
+
+def current_documents(conn, year: int, month: int | None = None) -> list:
+    sql = "SELECT * FROM document WHERE year = ? AND status != 'superato'" + (' AND month = ?' if month else '')
+    return list(conn.execute(sql + ' ORDER BY month, kind, format', (year, month) if month else (year,)))
+
+
+def months(dates_from: dt.date, dates_to: dt.date):
+    y, m = dates_from.year, dates_from.month
+    while (y, m) <= (dates_to.year, dates_to.month):
+        yield y, m
+        y, m = (y + 1, 1) if m == 12 else (y, m + 1)
+
+
+@dataclass
+class MonthInfo:
+    month: int
+    label: str
+    row: object  # report.ReportRow or None (month not started)
+    documents: int
+    sent: int
+    stale: int
+    incomplete: int
+    proposals: int
+
+
+def overview(conn, year: int) -> list[MonthInfo]:
+    schedule, calendar, now = load_schedule(conn), Calendar.from_settings(conn), today(conn)
+    out = []
+    for m in range(1, 13):
+        if dt.date(year, m, 1) > now:
+            break
+        docs = current_documents(conn, year, m)
+        views = b.load_month(conn, year, m, schedule, calendar, now)
+        incomplete = sum(1 for v in views if v.kind == 'workday' and not v.future and v.date < now
+                         and not v.segments and not v.permessi)
+        last = dt.date(year, m, _cal.monthrange(year, m)[1])
+        proposals = conn.execute("SELECT count(*) FROM segment WHERE status = 'proposed' AND date BETWEEN ? AND ?",
+                                 (dt.date(year, m, 1).isoformat(), last.isoformat())).fetchone()[0]
+        out.append(MonthInfo(m, MONTHS[m - 1], month_row(conn, year, m, schedule=schedule, calendar=calendar, now=now),
+                             len(docs), sum(d['status'] == 'inviato' for d in docs),
+                             sum(is_stale(conn, d) for d in docs), incomplete, proposals))
+    return out
+
+
+@dataclass
+class Piece:
+    date: dt.date
+    start: str
+    end: str
+    minutes: int
+    activity: str
+    source: str
+    note: str
+    kind: str  # day kind
+
+
+def extra_pieces(conn, first: dt.date, last: dt.date) -> list[Piece]:
+    """Every out-of-schedule piece of counted work in the period (what the Detail document lists as work)."""
+    schedule, calendar, now = load_schedule(conn), Calendar.from_settings(conn), today(conn)
+    out = []
+    for y, m in months(first, last):
+        for v in b.load_month(conn, y, m, schedule, calendar, now):
+            if first <= v.date <= last and not v.future:
+                out += [Piece(v.date, r.start, r.end, r.minutes, r.activity, r.source, r.note, v.kind)
+                        for r in b.detail_rows(v, schedule) if r.kind == 'work']
+    return out
+
+
+def days(conn, first: dt.date, last: dt.date) -> list:
+    """Day views of the period (worked, contract, extra, shortfall, place, kind)."""
+    schedule, calendar, now = load_schedule(conn), Calendar.from_settings(conn), today(conn)
+    out = []
+    for y, m in months(first, last):
+        out += [v for v in b.load_month(conn, y, m, schedule, calendar, now) if first <= v.date <= last]
+    return out
+
+
+@dataclass
+class Hit:
+    kind: str  # segment | day | message | document
+    date: dt.date | None
+    title: str
+    text: str
+    ref: object
+
+
+def _like(text: str) -> str:
+    return '%' + text.replace('\\', '\\\\').replace('%', '\\%').replace('_', '\\_') + '%'
+
+
+def search(conn, text: str, limit: int = 300) -> list[Hit]:
+    """Notes, evidence quotes, chat messages and document names containing `text` (case-insensitive)."""
+    # shortcut: LIKE scans; fine for one person's data (tens of thousands of rows), FTS5 if it ever gets slow
+    if not text.strip():
+        return []
+    q = _like(text.strip())
+    hits = [Hit('segment', dt.date.fromisoformat(r['date']), f"{r['start']}–{r['end'] or '…'} {r['source']}",
+                r['note'] or json.loads(r['evidence'] or '{}').get('quote', ''), r['id'])
+            for r in conn.execute("SELECT * FROM segment WHERE note LIKE ? ESCAPE '\\' OR evidence LIKE ? ESCAPE '\\' "
+                                  'ORDER BY date DESC LIMIT ?', (q, q, limit))]
+    hits += [Hit('day', dt.date.fromisoformat(r['date']), r['kind'], r['note'], r['date'])
+             for r in conn.execute("SELECT * FROM day WHERE note LIKE ? ESCAPE '\\' ORDER BY date DESC LIMIT ?",
+                                   (q, limit))]
+    hits += [Hit('message', dt.datetime.fromisoformat(r['ts']).date(), f"{r['ts'][11:16]} {r['author']}", r['text'],
+                 r['id'])
+             for r in conn.execute("SELECT * FROM message WHERE text LIKE ? ESCAPE '\\' ORDER BY ts DESC LIMIT ?",
+                                   (q, limit))]
+    hits += [Hit('document', None, f"{r['kind']} {r['month'] or ''}/{r['year']} v{r['version']}", r['path'], r['path'])
+             for r in conn.execute("SELECT * FROM document WHERE path LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT ?",
+                                   (q, limit))]
+    return hits
+
+
+def integrity(conn) -> dict[str, list[str]]:
+    """Registered files that are missing or changed, and files in the archive nobody registered."""
+    missing, changed = [], []
+    registered = set()
+    for table in ('document', 'source_file'):
+        for r in conn.execute(f'SELECT path, sha256 FROM {table}'):
+            p = Path(r['path'])
+            registered.add(str(p.resolve()).lower())
+            if not p.is_file():
+                missing.append(str(p))
+            elif hashlib.sha256(p.read_bytes()).hexdigest() != r['sha256']:
+                changed.append(str(p))
+    root = archive_root(conn)
+    unregistered = [str(p) for p in root.rglob('*') if p.is_file() and str(p.resolve()).lower() not in registered
+                    and not p.name.startswith('.') and '_backup' not in p.parts] if root.is_dir() else []
+    return {'missing': missing, 'changed': changed, 'unregistered': unregistered}

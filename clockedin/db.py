@@ -3,6 +3,7 @@ import datetime as dt
 import json
 from pathlib import Path
 import sqlite3
+import uuid
 from contextlib import contextmanager
 from zoneinfo import ZoneInfo
 
@@ -130,7 +131,16 @@ MIGRATIONS = [
       ts TEXT NOT NULL, author TEXT, is_me INTEGER NOT NULL DEFAULT 0, text TEXT NOT NULL);
     CREATE INDEX message_source ON message(source_file_id, ts);
     """,
+    """
+    -- every change to day / segment / day_schedule_override rows (filled by triggers, see connect): plan §9bis.2
+    CREATE TABLE audit (
+      id INTEGER PRIMARY KEY, ts TEXT NOT NULL, table_name TEXT NOT NULL, row_key TEXT NOT NULL,
+      action TEXT NOT NULL, before TEXT, after TEXT, origin TEXT, batch TEXT);
+    CREATE INDEX audit_batch ON audit(batch);
+    """,
 ]
+
+AUDITED = {'day': '{r}.date', 'segment': '{r}.id', 'day_schedule_override': "{r}.date || '|' || {r}.scope"}
 
 DEFAULT_SETTINGS = {
     'timezone': None,  # None = system timezone
@@ -208,8 +218,14 @@ DEFAULT_SETTINGS = {
 }
 
 
-def connect(path: str = ':memory:') -> sqlite3.Connection:
-    conn = sqlite3.connect(path)
+class Connection(sqlite3.Connection):
+    """sqlite3 connection that remembers the current audit origin and batch (read by the audit triggers)."""
+    audit_origin = 'user'
+    audit_batch: str | None = None
+
+
+def connect(path: str = ':memory:') -> Connection:
+    conn = sqlite3.connect(path, factory=Connection)
     conn.row_factory = sqlite3.Row
     conn.execute('PRAGMA foreign_keys = ON')
     version = conn.execute('PRAGMA user_version').fetchone()[0]
@@ -220,7 +236,39 @@ def connect(path: str = ':memory:') -> sqlite3.Connection:
             conn.rollback()
             conn.close()
             raise
+    _audit_triggers(conn)
     return conn
+
+
+def _audit_triggers(conn: Connection) -> None:
+    """Temporary (per-connection) triggers record every write path, without each caller remembering to.
+    The origin and batch come from Python through SQL functions: no extra writes, no hidden transaction."""
+    conn.create_function('audit_origin', 0, lambda: conn.audit_origin)
+    conn.create_function('audit_batch', 0, lambda: conn.audit_batch)
+    for table, key in AUDITED.items():
+        cols = [r[1] for r in conn.execute(f'PRAGMA main.table_info({table})')]
+        for action, when in (('insert', 'INSERT'), ('update', 'UPDATE'), ('delete', 'DELETE')):
+            row = lambda alias: 'json_object(' + ', '.join(f"'{c}', {alias}.\"{c}\"" for c in cols) + ')'  # noqa: E731
+            before = row('OLD') if action != 'insert' else 'NULL'
+            after = row('NEW') if action != 'delete' else 'NULL'
+            ref = 'NEW' if action != 'delete' else 'OLD'
+            conn.execute(f"""CREATE TEMP TRIGGER IF NOT EXISTS audit_{table}_{action} AFTER {when} ON main.{table}
+                BEGIN INSERT INTO audit (ts, table_name, row_key, action, before, after, origin, batch)
+                VALUES (strftime('%Y-%m-%dT%H:%M:%S', 'now', 'localtime'), '{table}', {key.format(r=ref)},
+                        '{action}', {before}, {after}, audit_origin(), audit_batch()); END""")
+
+
+@contextmanager
+def origin(conn: Connection, name: str):
+    """Mark the writes inside as one operation (an import, a restore...): one batch, undone together."""
+    if conn.audit_batch:  # nested: join the outer operation
+        yield
+        return
+    conn.audit_origin, conn.audit_batch = name, uuid.uuid4().hex
+    try:
+        yield
+    finally:
+        conn.audit_origin, conn.audit_batch = 'user', None
 
 
 @contextmanager
@@ -282,7 +330,8 @@ def add_rule(conn, template_id: int, weekdays, intervals, *, name=None, is_base=
 
 def set_override(conn, date: dt.date, scope: str, intervals, show=True, note=None) -> None:
     with transaction(conn):
-        conn.execute('INSERT OR REPLACE INTO day_schedule_override VALUES (?, ?, ?, ?, ?)',
+        conn.execute('INSERT INTO day_schedule_override VALUES (?, ?, ?, ?, ?) ON CONFLICT (date, scope) DO UPDATE '
+                     'SET intervals = excluded.intervals, show = excluded.show, note = excluded.note',
                      (date.isoformat(), scope, _check_intervals(intervals), int(show), note))
 
 
@@ -293,7 +342,11 @@ def set_day(conn, date: dt.date, kind: str, *, luogo=None, luogo_source=None, pe
     if permessi_min < 0:
         raise ValueError('permessi_min < 0')
     with transaction(conn):
-        conn.execute('INSERT OR REPLACE INTO day VALUES (?, ?, ?, ?, ?, ?, ?)',
+        # an upsert, not INSERT OR REPLACE: the audit then sees an update with the previous values
+        conn.execute('INSERT INTO day VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (date) DO UPDATE SET kind = excluded.kind, '
+                     'luogo = excluded.luogo, luogo_source = excluded.luogo_source, '
+                     'permessi_min = excluded.permessi_min, note = excluded.note, '
+                     'sick_but_worked = excluded.sick_but_worked',
                      (date.isoformat(), kind, luogo, luogo_source, permessi_min, note, int(sick_but_worked)))
 
 

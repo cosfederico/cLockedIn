@@ -57,7 +57,7 @@ def register_source(conn, path: Path, kind: str, date_from=None, date_to=None) -
 def save_proposals(conn, proposals: list[Proposal], source: str, kind: str, source_file_id: int | None,
                    params: dict, now: dt.date) -> tuple[int, int]:
     """Store new proposals for review in one transaction. Returns (import run id, proposals saved)."""
-    with transaction(conn):
+    with db.origin(conn, 'import'), transaction(conn):
         run = conn.execute('INSERT INTO import_run (source_file_id, kind, provider, params) VALUES (?, ?, ?, ?)',
                            (source_file_id, kind, source, json.dumps(params))).lastrowid
         n = 0
@@ -82,7 +82,7 @@ def proposed(conn) -> list:
 
 def review(conn, accept: list[int] = (), reject: list[int] = ()) -> None:
     """Accepted proposals become confirmed; rejected ones stay as 'rejected' (never counted, never re-proposed)."""
-    with transaction(conn):
+    with db.origin(conn, 'review'), transaction(conn):
         conn.executemany("UPDATE segment SET status = 'confirmed' WHERE id = ? AND status = 'proposed'",
                          [(i,) for i in accept])
         conn.executemany("UPDATE segment SET status = 'rejected' WHERE id = ? AND status = 'proposed'",

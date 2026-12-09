@@ -107,7 +107,7 @@ def _plan_row(r, name, schedule, calendar, cutoff, flags) -> DayPlan:
 def save(conn, prepared: Prepared, cutoff: dt.date) -> None:
     """Write the prepared days in one transaction: on any error nothing is written and the DB is unchanged.
     Re-importing replaces earlier imported segments of those days; manual ones stay."""
-    with db.transaction(conn):
+    with db.origin(conn, 'import'), db.transaction(conn):
         for d in prepared.days:
             if d.date >= cutoff and d.kind in ('workday', 'weekend') and not d.permessi_min:
                 continue  # future day with no planned absence: store nothing

@@ -118,6 +118,10 @@ class MainWindow(QMainWindow):
             import_menu.addAction(text, slot)
         import_btn.setMenu(import_menu)
         nav.addWidget(import_btn)
+        arch = QPushButton(self.tr('Archive'))
+        arch.setToolTip(self.tr('Documents, history, extra hours across months, sources (Ctrl+Shift+A)'))
+        arch.clicked.connect(self.open_archive)
+        nav.addWidget(arch)
         b = QPushButton(self.tr('Autofill…'))
         b.setToolTip(self.tr('Fill working days without times with the contract schedule'))
         b.clicked.connect(self.autofill)
@@ -177,6 +181,8 @@ class MainWindow(QMainWindow):
             return a
         file = self.menuBar().addMenu(self.tr('&File'))
         action(file, self.tr('Export month…'), self.export_month, 'Ctrl+E')
+        action(file, self.tr('Archive…'), self.open_archive, 'Ctrl+Shift+A')
+        action(file, self.tr('Search…'), self.open_search, 'Ctrl+K')
         action(file, self.tr('Hours report…'), self.show_report)
         action(file, self.tr('Backup now'), self.backup)
         file.addSeparator()
@@ -376,6 +382,16 @@ class MainWindow(QMainWindow):
                 self.review()
             else:
                 QMessageBox.information(self, self.tr('Chat'), self.tr('No out-of-hours work found.'))
+
+    def open_archive(self):
+        from clockedin.ui.archive_view import ArchiveDialog
+        self.archive_dialog = ArchiveDialog(self.conn, self, self.model.year, parent=self)
+        self.archive_dialog.show()  # non-modal: browse while using the main window
+
+    def open_search(self):
+        from clockedin.ui.archive_view import SearchDialog
+        self.search_dialog = SearchDialog(self.conn, self, parent=self)
+        self.search_dialog.show()
 
     def review(self):
         ReviewDialog(self.conn, self.model.schedule, self.model.calendar, parent=self).exec()

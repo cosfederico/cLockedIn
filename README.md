@@ -19,7 +19,7 @@ all settings. No personal data is shipped or stored in this repository.
 | 6 | Agent: chat analysis | Done |
 | 7 | Geolocation | Done |
 | 8 | Calendar view | Done |
-| 9 | Archive browser and search | – |
+| 9 | Archive browser and search | Done |
 | 10 | Generic `.docx`/`.xlsx` import with column mapping | – |
 | 11 | i18n | – |
 | 12 | Packaging | – |
@@ -196,6 +196,30 @@ last time you were seen near the office instead of the exit time.
 blocks coloured by activity (proposed and autofilled ones dotted), absences named in the day header, non-working
 days shaded. Click a block to edit it, double-click an empty spot to add extra hours there (rounded to 15 min),
 click a day to show it in the day panel. ◀ ▶ move by a week. (`clockedin/ui/calendar_view.py`)
+
+## Stage 9: archive, history, search
+
+*Archive* (button, or Ctrl+Shift+A) opens a window per year:
+
+| Tab | What |
+|---|---|
+| Overview | Each month: contract, worked, leave, extra, net, documents, sent, out of date, incomplete days, pending proposals. Double-click opens the month |
+| Documents | Every exported document and version. Open, open folder, mark final / sent (recipient), regenerate, **restore as current** (the old file, byte for byte, as a new version), **restore month data** (the data the document was made from; undoable), add existing documents (copied into `Esterni/`), check the archive (missing, changed and unregistered files). "Up to date" turns *no* when the month changed after the export |
+| Extra hours | Every out-of-schedule piece over any period, filtered by activity, text and minimum length, with totals and CSV export |
+| Days | Any period; incomplete days, shortfall without leave, days with notes |
+| Sources | Imported files with their period, runs, proposals accepted / rejected |
+| History | Every change to days and times with its origin (you, import, autofill, review, geolocation, restore, undo). **Undo** reverts the whole operation (e.g. an import) and refuses if a row changed again later |
+
+*Search* (Ctrl+K): notes, evidence quotes, chat messages and document names; double-click jumps to the day or
+opens the file.
+
+| Module | What |
+|---|---|
+| `clockedin/db.py` | Audit table (schema v8) filled by per-connection triggers; `origin()` groups the writes of one operation |
+| `clockedin/archive/history.py` | Undo by operation, restore a month from a document snapshot |
+| `clockedin/archive/index.py` | Overview, stale documents, extra pieces and days over a period, search, integrity check |
+| `clockedin/archive/store.py` | Status, restore file, add existing documents |
+| `clockedin/ui/archive_view.py` | Archive window and search dialog |
 
 ## Tests
 

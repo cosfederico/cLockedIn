@@ -308,7 +308,7 @@ def missing_days(conn, first: dt.date, last: dt.date, schedule: Schedule, calend
 def autofill(conn, days: list[dt.date], schedule: Schedule, now: dt.date) -> int:
     """Fill the given days with their contract schedule (source 'autofill', so they stay recognisable)."""
     n = 0
-    with transaction(conn):
+    with db.origin(conn, 'autofill'), transaction(conn):
         for d in days:
             activity = _activity(conn, d)
             for s, e in schedule.contract(d):
