@@ -188,6 +188,7 @@ class MainWindow(QMainWindow):
         action(file, self.tr('Hours report…'), self.show_report)
         action(file, self.tr('Backup now'), self.backup)
         file.addSeparator()
+        action(file, self.tr('Work schedule…'), self.edit_schedule)
         action(file, self.tr('Settings…'), self.settings)
         file.addSeparator()
         action(file, self.tr('Quit'), self.request_quit, 'Ctrl+Q')
@@ -198,6 +199,7 @@ class MainWindow(QMainWindow):
         action(day, self.tr('Add extra hours…'), self.add_extra, 'Ctrl+N')
         action(day, self.tr('Mark absence…'), self.mark_absence)
         action(day, self.tr('Set lunch…'), self.set_lunch)
+        action(day, self.tr('Special schedule for this day…'), self.special_schedule)
         action(day, self.tr('Clear day'), self.clear_day)
 
     def context_menu(self, pos):
@@ -207,6 +209,7 @@ class MainWindow(QMainWindow):
         menu.addAction(self.tr('Mark absence…'), self.mark_absence)
         menu.addAction(self.tr('Set lunch…'), self.set_lunch)
         menu.addAction(self.tr('Add extra hours…'), self.add_extra)
+        menu.addAction(self.tr('Special schedule for this day…'), self.special_schedule)
         menu.addSeparator()
         menu.addAction(self.tr('Clear day'), self.clear_day)
         menu.exec(self.view.viewport().mapToGlobal(pos))
@@ -409,6 +412,16 @@ class MainWindow(QMainWindow):
     def autofill(self):
         self._after(AutofillDialog(self.conn, self.model.schedule, self.model.calendar, self.model.year,
                                    parent=self).exec())
+
+    def edit_schedule(self):
+        from clockedin.ui.schedule_dialog import ScheduleDialog
+        self._after(ScheduleDialog(self.conn, parent=self).exec())
+
+    def special_schedule(self):
+        from clockedin.ui.schedule_dialog import OverrideDialog
+        d = self.current_date()
+        if d:
+            self._after(OverrideDialog(self.conn, d, parent=self).exec())
 
     def settings(self):
         ok = SettingsDialog(self.conn, parent=self).exec()

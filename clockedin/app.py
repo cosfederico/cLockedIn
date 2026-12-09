@@ -28,11 +28,44 @@ def instance_name(path: Path) -> str:
     return 'cLockedIn-' + hashlib.sha1(str(path.resolve()).lower().encode()).hexdigest()[:12]
 
 
+def self_check(report: Path) -> int:
+    """Packaging self-test (a windowed build has no console): import every part, build a document and write
+    'ok' or the error to `report`."""
+    import importlib
+    import tempfile
+    import traceback
+    try:
+        for name in ('clockedin.ui.main_window', 'clockedin.ui.tray', 'clockedin.ui.wizard', 'clockedin.ui.archive_view',
+                     'clockedin.ui.agent_dialog', 'clockedin.ui.schedule_dialog', 'clockedin.ui.translator',
+                     'clockedin.location', 'clockedin.importers.table_import', 'openpyxl', 'keyring',
+                     'winrt.windows.devices.geolocation'):
+            importlib.import_module(name)
+        import holidays
+
+        from clockedin import i18n
+        from clockedin.docs import build_docx
+        assert holidays.country_holidays('IT', years=2026) and holidays.country_holidays('DE', years=2026)
+        assert i18n.load('it') and 'prompt' in str(next(i18n.TRANSLATIONS.parent.glob('agent/prompt.txt')))
+        conn = db.connect()
+        ensure_defaults(conn)
+        db.set_setting(conn, 'user.surname', 'CHECK')
+        with tempfile.TemporaryDirectory() as tmp:
+            build_docx.build_real(conn, 2026, 1).save(Path(tmp) / 'x.docx')
+        report.write_text('ok', encoding='utf-8')
+        return 0
+    except Exception:
+        report.write_text(traceback.format_exc(), encoding='utf-8')
+        return 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(prog='clockedin')
     parser.add_argument('--db', type=Path, help='database file (default: %%APPDATA%%\\cLockedIn\\clockedin.db)')
     parser.add_argument('--autostart', action='store_true', help='started at Windows logon: open in the tray')
+    parser.add_argument('--check', type=Path, help=argparse.SUPPRESS)  # packaging self-test, see self_check()
     args = parser.parse_args(argv)
+    if args.check:
+        return self_check(args.check)
     from PySide6.QtNetwork import QLocalServer, QLocalSocket  # GUI imports only when the GUI starts
     from PySide6.QtWidgets import QApplication, QMessageBox
 
@@ -57,8 +90,15 @@ def main(argv: list[str] | None = None) -> int:
     server.listen(name)
 
     conn = db.connect(str(path))
-    ensure_defaults(conn)
     from clockedin.ui import translator
+    import_now = False
+    if db.get_setting(conn, 'schedule.active_template_id') is None:  # a new, empty database: ask first
+        from clockedin.ui.wizard import FirstRunWizard
+        wizard = FirstRunWizard(conn)
+        if wizard.exec():
+            wizard.save()
+            import_now = wizard.import_now.isChecked()
+    ensure_defaults(conn)  # wizard cancelled: the common Mon-Fri schedule
     translator.install(app, db.get_setting(conn, 'app.language'))
     backup_dir = path.parent / 'backup'
     win = MainWindow(conn, backup_dir)
@@ -70,6 +110,8 @@ def main(argv: list[str] | None = None) -> int:
         QMessageBox.warning(win, 'cLockedIn', f'Daily backup failed: {e}')
     if not (args.autostart and win.hide_on_close):
         win.show()
+    if import_now:
+        win.import_legacy()
     return app.exec()
 
 

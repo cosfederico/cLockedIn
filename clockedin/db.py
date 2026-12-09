@@ -414,3 +414,27 @@ def backup(conn, folder: Path, keep: int = 30, day: dt.date | None = None) -> Pa
     for old in sorted(folder.glob('clockedin-*.db'))[:-keep]:
         old.unlink()
     return target
+
+
+def templates(conn) -> list:
+    return list(conn.execute('SELECT * FROM schedule_template ORDER BY id'))
+
+
+def replace_rules(conn, template_id: int, rules: list[dict]) -> None:
+    """Save a template's base schedule and variations as a whole (the schedule editor's Save)."""
+    with transaction(conn):
+        conn.execute('DELETE FROM schedule_rule WHERE template_id = ?', (template_id,))
+        for i, r in enumerate(rules):
+            add_rule(conn, template_id, r['weekdays'], r['intervals'], name=r.get('name'), is_base=r.get('is_base', False),
+                     scope=r.get('scope', 'contract'), show=r.get('show', True), valid_from=r.get('valid_from'),
+                     valid_to=r.get('valid_to'), sort=r.get('sort', i))
+
+
+def rename_template(conn, template_id: int, name: str) -> None:
+    with transaction(conn):
+        conn.execute('UPDATE schedule_template SET name = ? WHERE id = ?', (name, template_id))
+
+
+def delete_override(conn, date: dt.date, scope: str) -> None:
+    with transaction(conn):
+        conn.execute('DELETE FROM day_schedule_override WHERE date = ? AND scope = ?', (date.isoformat(), scope))

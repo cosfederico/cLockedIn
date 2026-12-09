@@ -22,7 +22,26 @@ all settings. No personal data is shipped or stored in this repository.
 | 9 | Archive browser and search | Done |
 | 10 | Generic `.docx`/`.xlsx` import with column mapping | Done |
 | 11 | i18n | Done |
-| 12 | Packaging | – |
+| 12 | Packaging, first-run wizard, schedule editor | Done |
+
+## Install
+
+Download `cLockedIn-<version>-setup.exe` and run it: it installs for the current user only (no administrator
+rights) in `%LOCALAPPDATA%\Programs\cLockedIn`, with a Start-menu shortcut. The installer is not code-signed, so
+Windows SmartScreen may warn: *More info → Run anyway*. On first start a short wizard asks for your name, languages,
+working week, holidays, office and folders; everything can be changed later. Uninstalling keeps your data
+(`%APPDATA%\cLockedIn`) and your archive folder.
+
+## Build the installer
+
+```
+.venv\Scripts\python -m pip install -e .[dev] pyinstaller
+.venv\Scripts\python packaging\build.py
+```
+
+It builds `dist\cLockedIn\` (PyInstaller, one folder), runs the built app's self-test (`--check`: every module,
+holiday data, translations, a document), and, if [Inno Setup](https://jrsoftware.org/isinfo.php) is installed,
+`dist\cLockedIn-<version>-setup.exe` (`packaging\clockedin.iss`).
 
 ## Setup
 
@@ -127,7 +146,6 @@ Given a reference Contract/Real pair of an existing month, the regenerated docum
 Intervals with no departure yet ("open") are kept but never counted until closed. Edits that make no sense
 (e.g. a departure before the arrival, work in the future) are refused with a message and change nothing.
 
-Not in this stage: the schedule template editor and first-run wizard (stage 12).
 
 ## Stage 4: background
 
@@ -245,6 +263,18 @@ Two independent settings (*Settings → General*):
 
 Error messages from the core are shown translated when they are fixed text; messages that include values
 (dates, file names) stay in English.
+
+## Stage 12: schedule editor, first-run wizard, packaging
+
+- *File → Work schedule*: schedules (one in use, several possible, e.g. for another job), the week (hours per
+  weekday as text, `09:00-13:00, 14:00-18:00`), **variations** (days, optional period, hours, *Contract* or
+  *Real only*, whether the Contract sheet prints them — with a warning when the printed hours don't add up to the
+  contract), **days off** of your own (once or every year), and a live preview of any date.
+  *Day → Special schedule for this day* sets a one-day schedule. (`clockedin/ui/schedule_dialog.py`)
+- A new, empty database opens the **first-run wizard** (`clockedin/ui/wizard.py`): languages, name, week,
+  public-holiday country (from the Windows region), office position and location option, archive folder,
+  start with Windows / reminders / autofill, and importing existing timesheets right away.
+- Packaging: `packaging/build.py`, `packaging/clockedin.iss` (see *Build the installer*).
 
 ## Tests
 
