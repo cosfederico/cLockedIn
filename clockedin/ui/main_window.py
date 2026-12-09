@@ -3,29 +3,38 @@ import datetime as dt
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QAction, QKeySequence
-from PySide6.QtGui import QRegularExpressionValidator
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QHBoxLayout, QHeaderView, QLabel,
-                               QLineEdit, QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter,
+                               QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter,
                                QStyledItemDelegate, QTableView, QVBoxLayout, QWidget)
 
 from clockedin import day_edit as de
 from clockedin import db
 from clockedin.db import today
 from clockedin.ui.day_panel import DayPanel
-from clockedin.ui.dialogs import (TIME_RE, AbsenceDialog, ExportDialog, ImportDialog, LunchDialog, ReportDialog,
-                                  SegmentDialog, SettingsDialog)
+from clockedin.ui.dialogs import (AbsenceDialog, AutofillDialog, ExportDialog, ImportDialog, LunchDialog,
+                                  ReportDialog, SegmentDialog, SettingsDialog)
 from clockedin.ui.month_model import PLACE_COL, PLACES, SLOT_COLS, MonthModel, tr
+from clockedin.ui.widgets import TimeEdit
 
 MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October',
           'November', 'December']
 
 
 class TimeDelegate(QStyledItemDelegate):
+    """Cells are edited like the dialogs: __:__ with the separator already there; typing replaces the time."""
+
     def createEditor(self, parent, option, index):
-        e = QLineEdit(parent)
-        e.setValidator(QRegularExpressionValidator(TIME_RE, e))
-        e.setPlaceholderText('HH:MM')
-        return e
+        return TimeEdit(parent=parent, twelve=index.model().fm.time == '12h', select_on_focus=False)
+
+    def setEditorData(self, editor, index):
+        editor.set_value(index.data(Qt.EditRole))
+        editor.selectAll()  # before the key that opened the editor arrives
+
+    def setModelData(self, editor, model, index):
+        try:
+            model.setData(index, editor.value(), Qt.EditRole)
+        except ValueError as e:
+            model.error.emit(str(e))
 
 
 class PlaceDelegate(QStyledItemDelegate):
@@ -86,6 +95,15 @@ class MainWindow(QMainWindow):
         today_btn.clicked.connect(self.go_today)
         nav.addWidget(today_btn)
         nav.addStretch()
+        for text, tip, slot in (
+                (self.tr('Import timesheets…'), self.tr('Import existing monthly timesheets (.docx)'),
+                 self.import_legacy),
+                (self.tr('Autofill…'), self.tr('Fill working days without times with the contract schedule'),
+                 self.autofill)):
+            b = QPushButton(text)
+            b.setToolTip(tip)
+            b.clicked.connect(slot)
+            nav.addWidget(b)
         self.totals = QLabel()
 
         self.splitter = splitter = QSplitter()
@@ -120,8 +138,6 @@ class MainWindow(QMainWindow):
             menu.addAction(a)
             return a
         file = self.menuBar().addMenu(self.tr('&File'))
-        action(file, self.tr('Import timesheets (.docx)…'), self.import_legacy)
-        file.addSeparator()
         action(file, self.tr('Export month…'), self.export_month, 'Ctrl+E')
         action(file, self.tr('Hours report…'), self.show_report)
         action(file, self.tr('Backup now'), self.backup)
@@ -147,13 +163,16 @@ class MainWindow(QMainWindow):
         menu.exec(self.view.viewport().mapToGlobal(pos))
 
     # --- navigation ------------------------------------------------------------------------------------
+    def apply_spans(self):
+        self.view.clearSpans()
+        for r, row in enumerate(self.model.rows):
+            if row.span:
+                self.view.setSpan(r, 1, 1, row.span)
+
     def load(self, year: int, month: int, select: dt.date | None = None):
         self.model.load(year, month)
         self.month_label.setText(f'<b>{self.tr(MONTHS[month - 1])} {year}</b>')
-        self.view.clearSpans()
-        for r, row in enumerate(self.model.rows):
-            if row.span_label:
-                self.view.setSpan(r, 1, 1, 4)
+        self.apply_spans()
         self.view.resizeColumnsToContents()
         for c in range(self.model.columnCount()):  # some styles under-measure: leave room so nothing is elided
             self.view.setColumnWidth(c, self.view.columnWidth(c) + 14)
@@ -181,11 +200,7 @@ class MainWindow(QMainWindow):
         return self.model.rows[rows[0]].date, self.model.rows[rows[-1]].date
 
     def refresh_side(self):
-        # after a model reset the span layout may change: re-apply it
-        self.view.clearSpans()
-        for r, row in enumerate(self.model.rows):
-            if row.span_label:
-                self.view.setSpan(r, 1, 1, 4)
+        self.apply_spans()  # after a model reset the span layout may change
         self.totals.setText(self.model.summary())
         d = self.current_date()
         if d:
@@ -242,6 +257,10 @@ class MainWindow(QMainWindow):
         paths, _ = QFileDialog.getOpenFileNames(self, self.tr('Import timesheets'), '', 'Word (*.docx)')
         if paths:
             self._after(ImportDialog(self.conn, self.model.schedule, self.model.calendar, paths, parent=self).exec())
+
+    def autofill(self):
+        self._after(AutofillDialog(self.conn, self.model.schedule, self.model.calendar, self.model.year,
+                                   parent=self).exec())
 
     def settings(self):
         self._after(SettingsDialog(self.conn, parent=self).exec())

@@ -9,6 +9,7 @@ from clockedin import day_edit as de
 from clockedin.db import today
 from clockedin.docs import build_docx as b
 from clockedin.docs.report import month_row
+from clockedin.fmt import formats
 from clockedin.model import fmt_hours, to_interval, to_min, total
 from clockedin.rules import CONTRACT_KINDS, Calendar, load_schedule
 
@@ -37,21 +38,23 @@ class DayRow:
     texts: list[str]
     state: str = ''  # '' | missing | absence | off | proposed | autofill
     editable: bool = False
-    span_label: bool = False  # the absence label spans the morning/afternoon columns
+    span: int = 0  # columns the absence label spans from column 1 (whole row, or up to the afternoon)
+    raw: dict = field(default_factory=dict)  # column -> stored 'HH:MM' (what the editor shows)
     future: bool = False
     tooltip: str = ''
     segments: list = field(default_factory=list)
 
 
-def _main_cells(main, date, schedule) -> tuple[list[str], bool]:
-    """Morning/afternoon cells for the day's main segments; second value = cells can be edited inline."""
+def _main_cells(main, date, schedule, t=b.hhmm) -> tuple[list[str], bool]:
+    """Morning/afternoon cells ('HH:MM') for the day's main segments; second value = editable inline.
+    `t` formats the multi-interval case, which is display only."""
     if not main:
         return [''] * 4, True
     if len(main) > 2:
         ref = b.schedule_intervals(schedule.standard(date) or schedule.reference())
         closed = [to_interval(r['start'], r['end']) for r in main if r['end']]
         m, a, _ = b.split_slots(closed, ref)
-        return [*b.pair(m), *b.pair(a)], False
+        return [*b.pair(m, t=t), *b.pair(a, t=t)], False
     if len(main) == 2:
         m, a = main
         return [m['start'], m['end'] or '', a['start'], a['end'] or ''], True
@@ -83,29 +86,37 @@ class MonthModel(QAbstractTableModel):
         self.beginResetModel()
         self.year, self.month, self.now = year, month, today(self.conn)
         self.schedule, self.calendar = load_schedule(self.conn), Calendar.from_settings(self.conn)
+        self.fm = formats(self.conn)
         views = b.load_month(self.conn, year, month, self.schedule, self.calendar, self.now)
         flags = {}
-        for r in self.conn.execute("SELECT date, status FROM segment WHERE date BETWEEN ? AND ? AND status IN "
-                                   "('proposed', 'autofill_pending')", (views[0].date.isoformat(),
-                                                                        views[-1].date.isoformat())):
-            flags.setdefault(r['date'], set()).add(r['status'])
+        for r in self.conn.execute("SELECT date, status, source FROM segment WHERE date BETWEEN ? AND ? AND "
+                                   "(status IN ('proposed', 'autofill_pending') OR source = 'autofill')",
+                                   (views[0].date.isoformat(), views[-1].date.isoformat())):
+            flags.setdefault(r['date'], set()).add(r['status'] if r['status'] != 'confirmed' else r['source'])
         self.rows = [self._row(v, flags.get(v.date.isoformat(), set())) for v in views]
         self.endResetModel()
 
     def _row(self, v, flags) -> DayRow:
         ds = de.day_segments(self.conn, v.date, self.schedule)
-        texts = [v.date.strftime('%a %d/%m')] + [''] * 10
+        fm = self.fm
+        texts = [f'{v.date:%a} {fm.d_short(v.date)}'] + [''] * 10
         row = DayRow(v.date, v.kind, texts, future=v.date > self.now, segments=ds.main + ds.evening)
         absence = v.kind in b.FULL_ABSENCE
         if absence:
             texts[1] = tr(KIND_TEXT[v.kind])
-            row.span_label, row.state = True, 'absence'
+            row.state = 'absence'
             closed = [to_interval(r['start'], r['end']) for r in row.segments if r['end']]
-            texts[5:7] = b.pair(sorted(closed))  # work on an absence day is shown in the evening columns
+            # no work: the label fills the row; with work it covers morning..afternoon, work in the evening columns
+            row.span = 4 if closed else len(COLUMNS) - 1
+            texts[5:7] = b.pair(sorted(closed), t=fm.t)
         else:
-            texts[1:5], inline = _main_cells(ds.main, v.date, self.schedule)
+            cells, inline = _main_cells(ds.main, v.date, self.schedule, fm.t)
+            for col, value in zip(SLOT_COLS, cells):
+                if inline:
+                    row.raw[col] = value if value != NO_LUNCH else ''
+                texts[col] = fm.t(value) if inline and value and value != NO_LUNCH else value
             evening = [to_interval(r['start'], r['end']) for r in ds.evening if r['end']]
-            texts[5:7] = b.pair(evening)
+            texts[5:7] = b.pair(evening, t=fm.t)
             row.editable = inline and not row.future
             if v.kind not in CONTRACT_KINDS:
                 row.state = 'off'
@@ -119,6 +130,8 @@ class MonthModel(QAbstractTableModel):
         no_times = not any(r['end'] for r in ds.main) and v.permessi < v.figures.contract
         if past and v.kind == 'workday' and (no_times or has_open):
             row.state, row.tooltip = 'missing', tr('Departure missing') if has_open else tr('No times recorded')
+        if 'autofill' in flags:
+            row.state, row.tooltip = 'autofill', tr('Filled with the contract schedule')
         if 'autofill_pending' in flags:
             row.state, row.tooltip = 'autofill', tr('Filled automatically: to review')
         if 'proposed' in flags:
@@ -146,7 +159,7 @@ class MonthModel(QAbstractTableModel):
         if role == Qt.EditRole:
             if col == PLACE_COL:
                 return next((k for k, v in PLACES.items() if tr(v) == row.texts[col]), '')
-            return '' if row.texts[col] == NO_LUNCH else row.texts[col]
+            return row.raw.get(col, '')
         if role == Qt.BackgroundRole and row.state in COLORS:
             return QBrush(COLORS[row.state])
         if role == Qt.ForegroundRole and row.future:
@@ -199,7 +212,7 @@ class MonthModel(QAbstractTableModel):
                       now=self.now)
         if r is None:
             return tr('Month not started yet')
-        upto = f" ({tr('to')} {r.to_date:%d/%m})" if r.to_date else ''
+        upto = f" ({tr('to')} {self.fm.d_short(r.to_date)})" if r.to_date else ''
         return (f"{tr('Contract')} {fmt_hours(r.contratto)} · {tr('Worked')} {fmt_hours(r.lavorate)} · "
                 f"{tr('Leave')} {fmt_hours(r.permessi)} · {tr('Extra')} {fmt_hours(r.extra, signed=True)} · "
                 f"{tr('Net')} {fmt_hours(r.netto, signed=True)}{upto}")

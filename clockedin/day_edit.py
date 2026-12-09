@@ -9,7 +9,7 @@ from dataclasses import dataclass
 from clockedin import db
 from clockedin.db import transaction
 from clockedin.docs.build_docx import hhmm, schedule_intervals
-from clockedin.model import DAY, to_min
+from clockedin.model import DAY, subtract, to_min, total
 from clockedin.rules import Calendar, Schedule, day_figures, default_kind
 
 SLOTS = ('m_in', 'm_out', 'a_in', 'a_out')  # MATTINO ENTRATA/USCITA, POMERIGGIO ENTRATA/USCITA
@@ -201,11 +201,21 @@ ABSENCES = ('ferie', 'festivita', 'malattia', 'permesso')
 
 
 def set_absence(conn, first: dt.date, last: dt.date, kind: str, schedule: Schedule, calendar: Calendar, *,
-                minutes: int | None = None, sick_but_worked: bool = False) -> list[dt.date]:
+                minutes: int | None = None, interval: tuple[str, str] | None = None,
+                sick_but_worked: bool = False) -> list[dt.date]:
     """Mark scheduled days in [first, last]. Non-working days are skipped; public holidays inside a range of
-    ferie/malattia stay festività. minutes = partial permesso. Returns the days changed."""
+    ferie/malattia stay festività. Partial permesso: `interval` (from, to) counts only its part inside each day's
+    contract schedule (e.g. 12:00-15:00 with lunch 13-14 = 2 h); or `minutes`. Returns the days changed."""
     if kind not in ABSENCES:
         raise EditError(f'unknown absence {kind!r}')
+    leave = None
+    if interval is not None:
+        if kind != 'permesso':
+            raise EditError('a time range is only for a partial permesso')
+        a, b = to_min(_t(interval[0])), to_min(_t(interval[1]))
+        if b <= a:
+            raise EditError('the leave must end after it starts')
+        leave = [(a, b)]
     if last < first:
         raise EditError('the end date is before the start date')
     if minutes is not None and (kind != 'permesso' or minutes <= 0):
@@ -216,6 +226,11 @@ def set_absence(conn, first: dt.date, last: dt.date, kind: str, schedule: Schedu
         while d <= last:
             contract = sum(e - s for s, e in schedule_intervals(schedule.contract(d)))
             if contract:
+                if leave is not None:
+                    hours = schedule_intervals(schedule.contract(d))
+                    minutes = total(hours) - total(subtract(hours, leave))
+                    if not minutes:
+                        raise EditError(f'{d:%d/%m}: the leave is outside the working hours')
                 if kind != 'festivita' and calendar.holiday(d) and minutes is None:
                     _upsert_day(conn, d, schedule, calendar, kind='festivita')
                 elif kind == 'permesso' and minutes is not None:
@@ -269,3 +284,34 @@ def edit_segment(conn, seg_id: int, start: str, end: str | None, activity: str, 
 def confirm_segment(conn, seg_id: int) -> None:
     """Accept a proposed / autofilled entry."""
     _update(conn, seg_id, status='confirmed')
+
+
+def missing_days(conn, first: dt.date, last: dt.date, schedule: Schedule, calendar: Calendar,
+                 now: dt.date) -> list[dt.date]:
+    """Past working days in [first, last] with no times and no leave: what Autofill would fill."""
+    last = min(last, now - dt.timedelta(days=1))
+    rng = (first.isoformat(), last.isoformat())
+    days = {r['date']: r for r in conn.execute('SELECT * FROM day WHERE date BETWEEN ? AND ?', rng)}
+    busy = {r['date'] for r in conn.execute(
+        "SELECT DISTINCT date FROM segment WHERE date BETWEEN ? AND ? AND status != 'rejected'", rng)}
+    out, d = [], first
+    while d <= last:
+        row = days.get(d.isoformat())
+        kind = row['kind'] if row else default_kind(d, schedule, calendar)
+        if kind == 'workday' and not (row and row['permessi_min']) and d.isoformat() not in busy \
+                and schedule.contract(d):
+            out.append(d)
+        d += dt.timedelta(days=1)
+    return out
+
+
+def autofill(conn, days: list[dt.date], schedule: Schedule, now: dt.date) -> int:
+    """Fill the given days with their contract schedule (source 'autofill', so they stay recognisable)."""
+    n = 0
+    with transaction(conn):
+        for d in days:
+            activity = _activity(conn, d)
+            for s, e in schedule.contract(d):
+                db.add_segment(conn, d, s, e, activity, 'autofill', now=now)
+                n += 1
+    return n

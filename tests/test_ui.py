@@ -66,7 +66,7 @@ def test_absence_span_lunch_and_extra(win, qapp):
     a = AbsenceDialog(win.conn, m.schedule, m.calendar, dt.date(2026, 6, 1), dt.date(2026, 6, 3))
     a.accept()
     win.load(2026, 6)
-    assert cell(win, 1, 1) == 'Holiday' and win.view.columnSpan(0, 1) == 4
+    assert cell(win, 1, 1) == 'Holiday' and win.view.columnSpan(0, 1) == 10  # the label fills the row
     seg = SegmentDialog(win.conn, m.schedule, m.calendar, dt.date(2026, 6, 10))
     seg.start.setText('09:00')
     seg.end.setText('18:00')
@@ -110,3 +110,57 @@ def test_import_dialog(win, qapp, tmp_path):
 def test_backup(win, tmp_path):
     win.backup()
     assert list((tmp_path / 'backup').glob('clockedin-*.db'))
+
+
+def test_typing_in_table_cells(win, qapp):
+    from PySide6.QtTest import QTest
+    v = win.view
+    win.show()
+    v.setCurrentIndex(win.model.index(15, 1))  # 16/06 morning in
+    v.setFocus()
+    qapp.processEvents()
+    QTest.keyClick(v, '0')  # any digit opens the editor and is typed into it
+    qapp.processEvents()
+    editor = qapp.focusWidget()
+    QTest.keyClicks(editor, '905')
+    assert editor.displayText() == '09:05'
+    QTest.keyClick(editor, Qt.Key_Tab)  # commit and move to the next cell, like a spreadsheet
+    qapp.processEvents()
+    qapp.processEvents()
+    assert cell(win, 16, 1) == '09:05'
+
+
+def test_autofill_dialog(win, qapp):
+    from clockedin.ui.dialogs import AutofillDialog
+    d = AutofillDialog(win.conn, win.model.schedule, win.model.calendar, 2026)
+    d.first.setDate(d.first.date().addMonths(5))  # from 01/06/2026
+    assert len(d.days) == 11 and d.days[0] == dt.date(2026, 6, 1)  # 2/6 is a holiday, today excluded
+    d.accept()
+    win.load(2026, 6)
+    assert cell(win, 1, 1) == '09:00' and win.model.rows[0].state == 'autofill'
+
+
+def test_formats_in_app_and_documents(win, qapp):
+    from clockedin.docs import build_docx as b
+    db.set_setting(win.conn, 'display.date_format', 'yyyy-MM-dd')
+    db.set_setting(win.conn, 'display.time_format', '12h')
+    db.add_segment(win.conn, dt.date(2026, 6, 15), '14:00', '18:30', 'office', 'manual', now=TODAY)
+    win.load(2026, 6)
+    assert cell(win, 15, 0) == 'Mon 06-15' and cell(win, 15, 3) == '2:00 PM' and cell(win, 15, 4) == '6:30 PM'
+    assert win.model.data(win.model.index(14, 4), Qt.EditRole) == '18:30'  # editor gets the stored value
+    real = b.build_real(win.conn, 2026, 6, now=TODAY)
+    row = [c.text for c in real.tables[0].rows[16].cells]
+    assert row[0] == '2026-06-15' and '6:30 PM' in row
+
+
+def test_partial_leave_dialog(win, qapp):
+    from clockedin.ui.dialogs import AbsenceDialog
+    d = AbsenceDialog(win.conn, win.model.schedule, win.model.calendar, dt.date(2026, 6, 10), dt.date(2026, 6, 10))
+    d.kind.setCurrentIndex(d.kind.findData('permesso'))
+    d.partial.setChecked(True)
+    assert (d.leave_from.value(), d.leave_to.value(), d.leave_hours.text()) == ('09:00', '13:00', '= 4 h')
+    d.leave_from.set_value('12:00')
+    d.leave_to.set_value('15:00')
+    assert d.leave_hours.text() == '= 2 h'  # lunch not counted
+    d.accept()
+    assert win.conn.execute("SELECT permessi_min FROM day WHERE date = '2026-06-10'").fetchone()[0] == 120

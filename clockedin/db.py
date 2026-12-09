@@ -93,6 +93,8 @@ DEFAULT_SETTINGS = {
     'holidays.country': 'IT',
     'holidays.custom': [],  # [{"date": "YYYY-MM-DD" or "MM-DD" (yearly), "label": "..."}]
     'schedule.active_template_id': None,
+    'display.date_format': 'dd/MM/yyyy',  # app and documents; see clockedin.fmt.DATE_FORMATS
+    'display.time_format': '24h',  # '24h' or '12h' (AM/PM)
     'user.first_name': '',
     'user.surname': '',
     # placeholders: {SURNAME} {NAME} {Month} {Mmm} {yy} {yyyy} {suffix}

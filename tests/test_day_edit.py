@@ -126,3 +126,27 @@ def test_open_segments_do_not_count(ctx):
     assert month_row(conn, 2026, 6, now=NOW).lavorate == 0
     db.add_segment(conn, D, '20:00', '21:00', 'remote', 'manual', now=NOW)
     assert month_row(conn, 2026, 6, now=NOW).lavorate == 60
+
+
+def test_autofill_missing_days(ctx):
+    conn, s, cal = ctx
+    de.set_arrival(conn, D, '09:00', s, NOW)  # open day: not filled
+    de.set_absence(conn, dt.date(2026, 6, 11), dt.date(2026, 6, 11), 'ferie', s, cal)
+    de.set_absence(conn, dt.date(2026, 6, 12), dt.date(2026, 6, 12), 'permesso', s, cal, minutes=120)
+    days = de.missing_days(conn, dt.date(2026, 6, 1), dt.date(2026, 7, 31), s, cal, NOW)
+    assert dt.date(2026, 6, 2) not in days  # Festa della Repubblica
+    assert {D, dt.date(2026, 6, 11), dt.date(2026, 6, 12), dt.date(2026, 6, 13)}.isdisjoint(days)
+    assert days[0] == dt.date(2026, 6, 1) and days[-1] == dt.date(2026, 6, 29)  # stops before today
+    assert de.autofill(conn, days, s, NOW) == 2 * len(days)
+    assert segs(conn, dt.date(2026, 6, 1)) == [('09:00', '13:00'), ('14:00', '18:00')]
+    assert de.missing_days(conn, dt.date(2026, 6, 1), dt.date(2026, 6, 30), s, cal, NOW) == []
+
+
+def test_partial_leave_as_time_range(ctx):
+    conn, s, cal = ctx
+    de.set_absence(conn, D, D, 'permesso', s, cal, interval=('12:00', '15:00'))  # lunch 13-14 excluded
+    assert conn.execute('SELECT permessi_min FROM day').fetchone()[0] == 120
+    with pytest.raises(de.EditError, match='outside'):
+        de.set_absence(conn, D, D, 'permesso', s, cal, interval=('19:00', '20:00'))
+    with pytest.raises(de.EditError):
+        de.set_absence(conn, D, D, 'ferie', s, cal, interval=('09:00', '10:00'))

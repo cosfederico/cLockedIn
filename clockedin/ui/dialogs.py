@@ -3,9 +3,9 @@ import datetime as dt
 from pathlib import Path
 
 import holidays
-from PySide6.QtCore import QDate, QRegularExpression, QUrl
-from PySide6.QtGui import QDesktopServices, QRegularExpressionValidator
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDateEdit, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
+from PySide6.QtCore import QDate, QUrl
+from PySide6.QtGui import QDesktopServices
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
                                QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox,
                                QTableWidget, QTableWidgetItem, QTextBrowser, QVBoxLayout, QWidget)
 
@@ -17,27 +17,24 @@ from clockedin.docs.pdf import PdfUnavailable, find_soffice
 from clockedin.docs.report import to_markdown, year_report
 from clockedin.importers import legacy_import as li
 from clockedin.importers.legacy_docx import read_sheet
-from clockedin.model import fmt_hours, parse_hours
+from clockedin.fmt import DATE_FORMATS, Formats, formats
+from clockedin.model import fmt_hours
+from clockedin.ui.widgets import DateField, TimeEdit
 
 ACTIVITIES = {'office': 'Office', 'remote': 'Remote', 'phone_call': 'Phone call',
               'in_person_meeting': 'In-person meeting', 'online_meeting': 'Online meeting'}
-TIME_RE = QRegularExpression(r'^(\d{1,2}:\d{2})?$')
 
 
-def time_edit(text: str = '') -> QLineEdit:
-    e = QLineEdit(text)
-    e.setValidator(QRegularExpressionValidator(TIME_RE))
-    e.setPlaceholderText('HH:MM')
-    e.setMaximumWidth(80)
-    return e
+def time_field(conn, text: str = '') -> TimeEdit:
+    return TimeEdit(text, twelve=formats(conn).time == '12h')
+
+
+def date_field(conn, date: dt.date) -> DateField:
+    return DateField(date, display_format=formats(conn).date)
 
 
 def qdate(d: dt.date) -> QDate:
     return QDate(d.year, d.month, d.day)
-
-
-def pydate(q: QDate) -> dt.date:
-    return dt.date(q.year(), q.month(), q.day())
 
 
 def _buttons(dialog: QDialog, ok_text: str | None = None) -> QDialogButtonBox:
@@ -57,12 +54,11 @@ class SegmentDialog(QDialog):
         self.conn, self.schedule, self.calendar, self.segment = conn, schedule, calendar, segment
         self.setWindowTitle(self.tr('Edit interval') if segment else self.tr('Add extra hours'))
         form = QFormLayout(self)
-        self.date = QDateEdit(qdate(date))
-        self.date.setCalendarPopup(True)
+        self.date = date_field(conn, date)
         self.date.setMaximumDate(qdate(today(conn)))
         self.date.setEnabled(segment is None)
-        self.start = time_edit(segment['start'] if segment else '')
-        self.end = time_edit((segment['end'] or '') if segment else '')
+        self.start = time_field(conn, segment['start'] if segment else '')
+        self.end = time_field(conn, (segment['end'] or '') if segment else '')
         self.activity = QComboBox()
         for key, label in ACTIVITIES.items():
             self.activity.addItem(self.tr(label), key)
@@ -89,8 +85,8 @@ class SegmentDialog(QDialog):
 
     def _update_preview(self):
         try:
-            before, after = de.extra_preview(self.conn, pydate(self.date.date()), self.start.text(),
-                                             self.end.text(), self.schedule, self.calendar,
+            before, after = de.extra_preview(self.conn, self.date.value(), self.start.value(),
+                                             self.end.value(), self.schedule, self.calendar,
                                              self.segment and self.segment['id'])
             self.preview.setText(f'{fmt_hours(before, signed=True)} → {fmt_hours(after, signed=True)}')
         except ValueError:
@@ -98,14 +94,14 @@ class SegmentDialog(QDialog):
 
     def accept(self):
         try:
+            start, end = self.start.value(), self.end.value()
             if self.segment:
-                de.edit_segment(self.conn, self.segment['id'], self.start.text(), self.end.text() or None,
+                de.edit_segment(self.conn, self.segment['id'], start, end or None,
                                 self.activity.currentData(), self.note.text(), self.private.isChecked())
             else:
-                de.add_extra(self.conn, pydate(self.date.date()), self.start.text(), self.end.text(),
-                             self.activity.currentData(), self.note.text(), self.private.isChecked(),
-                             today(self.conn))
-        except de.EditError as e:
+                de.add_extra(self.conn, self.date.value(), start, end, self.activity.currentData(),
+                             self.note.text(), self.private.isChecked(), today(self.conn))
+        except ValueError as e:  # EditError, or an impossible time in a field
             QMessageBox.warning(self, self.windowTitle(), str(e))
             return
         super().accept()
@@ -123,42 +119,63 @@ class AbsenceDialog(QDialog):
         self.kind = QComboBox()
         for key, label in self.KINDS.items():
             self.kind.addItem(self.tr(label), key)
-        self.first, self.last = QDateEdit(qdate(first)), QDateEdit(qdate(last))
-        for w in (self.first, self.last):
-            w.setCalendarPopup(True)
+        self.first, self.last = date_field(conn, first), date_field(conn, last)
         self.partial = QCheckBox(self.tr('Only some hours'))
-        self.hours = QLineEdit()
-        self.hours.setPlaceholderText(self.tr('hours, e.g. 2 or 1:30'))
+        self.leave_from, self.leave_to = time_field(conn), time_field(conn)
+        hours = QWidget()
+        row = QHBoxLayout(hours)
+        row.setContentsMargins(0, 0, 0, 0)
+        self.leave_hours = QLabel()
+        for w in (QLabel(self.tr('from')), self.leave_from, QLabel(self.tr('to')), self.leave_to, self.leave_hours):
+            row.addWidget(w)
+        row.addStretch()
         self.worked = QCheckBox(self.tr('Worked anyway (e.g. remotely): keep as a working day'))
         form.addRow(self.tr('Type'), self.kind)
         form.addRow(self.tr('From'), self.first)
         form.addRow(self.tr('To'), self.last)
         form.addRow('', self.partial)
-        form.addRow(self.tr('Hours'), self.hours)
+        form.addRow(self.tr('Hours'), hours)
         form.addRow('', self.worked)
         form.addRow(_buttons(self))
         self.kind.currentIndexChanged.connect(self._sync)
         self.partial.toggled.connect(self._sync)
+        for w in (self.leave_from, self.leave_to):
+            w.textChanged.connect(self._update_hours)
+        self.first.dateChanged.connect(self._update_hours)
         self._sync()
 
     def _sync(self):
         permesso, sick = self.kind.currentData() == 'permesso', self.kind.currentData() == 'malattia'
         self.partial.setEnabled(permesso)
-        self.hours.setEnabled(permesso and self.partial.isChecked())
+        on = permesso and self.partial.isChecked()
+        for w in (self.leave_from, self.leave_to, self.leave_hours):
+            w.setEnabled(on)
+        if on and not self.leave_from.value() and not self.leave_to.value():
+            win = de.schedule_intervals(self.schedule.contract(self.first.value()))
+            if win:  # start from the first working interval of the day
+                self.leave_from.set_value(de.hhmm(win[0][0]))
+                self.leave_to.set_value(de.hhmm(win[0][1]))
         self.worked.setEnabled(sick)
+        self._update_hours()
+
+    def _update_hours(self):
+        """Hours of leave within the first day's working schedule (lunch is not counted)."""
+        try:
+            a, b = self.leave_from.value(), self.leave_to.value()
+            hours = de.schedule_intervals(self.schedule.contract(self.first.value()))
+            ivs = de.schedule_intervals([(a, b)]) if a and b else []
+            minutes = de.total(hours) - de.total(de.subtract(hours, ivs)) if ivs else 0
+            self.leave_hours.setText(f'= {fmt_hours(minutes)} h' if minutes else '')
+        except ValueError:
+            self.leave_hours.setText('')
 
     def accept(self):
-        minutes = None
-        if self.hours.isEnabled():
-            minutes = parse_hours(self.hours.text())
-            if not minutes:
-                QMessageBox.warning(self, self.windowTitle(), self.tr('Enter the hours of leave, e.g. 2 or 1:30'))
-                return
         try:
-            changed = de.set_absence(self.conn, pydate(self.first.date()), pydate(self.last.date()),
-                                     self.kind.currentData(), self.schedule, self.calendar, minutes=minutes,
+            interval = (self.leave_from.value(), self.leave_to.value()) if self.leave_from.isEnabled() else None
+            changed = de.set_absence(self.conn, self.first.value(), self.last.value(), self.kind.currentData(),
+                                     self.schedule, self.calendar, interval=interval,
                                      sick_but_worked=self.worked.isEnabled() and self.worked.isChecked())
-        except de.EditError as e:
+        except ValueError as e:
             QMessageBox.warning(self, self.windowTitle(), str(e))
             return
         if not changed:
@@ -177,14 +194,15 @@ class LunchDialog(QDialog):
         main = de.day_segments(conn, date, schedule).main
         start, minutes = win[0], win[1] - win[0]
         if len(main) == 2 and main[0]['end']:  # current lunch
-            start = int(main[0]['end'][:2]) * 60 + int(main[0]['end'][3:])
-            minutes = int(main[1]['start'][:2]) * 60 + int(main[1]['start'][3:]) - start
+            start = de.to_min(main[0]['end'])
+            minutes = de.to_min(main[1]['start']) - start
         form = QFormLayout(self)
-        self.start = time_edit(f'{start // 60:02d}:{start % 60:02d}')
+        self.start = time_field(conn, de.hhmm(start))
         self.minutes = QSpinBox()
-        self.minutes.setRange(1, 600)
+        self.minutes.setRange(5, 600)
+        self.minutes.setSingleStep(5)
         self.minutes.setSuffix(' min')
-        self.minutes.setValue(max(1, minutes))
+        self.minutes.setValue(max(5, minutes))
         self.skipped = QCheckBox(self.tr('Skipped'))
         self.skipped.toggled.connect(lambda on: (self.start.setDisabled(on), self.minutes.setDisabled(on)))
         form.addRow(self.tr('Start'), self.start)
@@ -194,9 +212,52 @@ class LunchDialog(QDialog):
 
     def accept(self):
         try:
-            de.set_lunch(self.conn, self.date, self.start.text(), 0 if self.skipped.isChecked() else self.minutes.value(),
-                         self.schedule, today(self.conn))
-        except de.EditError as e:
+            de.set_lunch(self.conn, self.date, self.start.value(),
+                         0 if self.skipped.isChecked() else self.minutes.value(), self.schedule, today(self.conn))
+        except ValueError as e:
+            QMessageBox.warning(self, self.windowTitle(), str(e))
+            return
+        super().accept()
+
+
+class AutofillDialog(QDialog):
+    """Fill past working days that have no times with the contract schedule."""
+
+    def __init__(self, conn, schedule, calendar, year: int, parent=None):
+        super().__init__(parent)
+        self.conn, self.schedule, self.calendar = conn, schedule, calendar
+        self.now = today(conn)
+        self.setWindowTitle(self.tr('Autofill missing days'))
+        form = QFormLayout(self)
+        form.addRow(QLabel(self.tr('Working days without times or leave get the contract schedule.\n'
+                                   'Days with any entry, absences and today are left alone.')))
+        yesterday = self.now - dt.timedelta(days=1)
+        self.first = date_field(conn, min(dt.date(year, 1, 1), yesterday))
+        self.last = date_field(conn, yesterday)
+        for w in (self.first, self.last):
+            w.setMaximumDate(qdate(yesterday))
+            w.dateChanged.connect(self._count)
+        self.summary = QLabel()
+        form.addRow(self.tr('From'), self.first)
+        form.addRow(self.tr('To'), self.last)
+        form.addRow('', self.summary)
+        self.buttons = _buttons(self, self.tr('Fill'))
+        form.addRow(self.buttons)
+        self.days: list[dt.date] = []
+        self._count()
+
+    def _count(self):
+        self.days = de.missing_days(self.conn, self.first.value(), self.last.value(), self.schedule, self.calendar,
+                                    self.now)
+        fm = formats(self.conn)
+        span = f' ({fm.d(self.days[0])} – {fm.d(self.days[-1])})' if self.days else ''
+        self.summary.setText(self.tr('{n} days to fill').format(n=len(self.days)) + span)
+        self.buttons.button(QDialogButtonBox.Ok).setEnabled(bool(self.days))
+
+    def accept(self):
+        try:
+            de.autofill(self.conn, self.days, self.schedule, self.now)
+        except ValueError as e:
             QMessageBox.warning(self, self.windowTitle(), str(e))
             return
         super().accept()
@@ -315,6 +376,17 @@ class SettingsDialog(QDialog):
         form.addRow(self.tr('Surname (used in document names)'), self.surname)
         form.addRow(self.tr('Archive folder'), self._with_browse(self.archive, folder=True))
         form.addRow(self.tr('LibreOffice (soffice.exe)'), self._with_browse(self.soffice, folder=False))
+        self.date_format = QComboBox()
+        sample = dt.date(2026, 12, 31)
+        for key in DATE_FORMATS:
+            self.date_format.addItem(Formats(key).d(sample), key)
+        self.date_format.setCurrentIndex(self.date_format.findData(get_setting(conn, 'display.date_format')))
+        self.time_format = QComboBox()
+        self.time_format.addItem(self.tr('24-hour (18:30)'), '24h')
+        self.time_format.addItem(self.tr('12-hour (6:30 PM)'), '12h')
+        self.time_format.setCurrentIndex(self.time_format.findData(get_setting(conn, 'display.time_format')))
+        form.addRow(self.tr('Date format (app and documents)'), self.date_format)
+        form.addRow(self.tr('Time format (app and documents)'), self.time_format)
         form.addRow(self.tr('Page size'), self.page)
         form.addRow(self.tr('Public holidays (country)'), self.country)
         form.addRow(_buttons(self))
@@ -347,7 +419,9 @@ class SettingsDialog(QDialog):
             return
         for key, value in (('user.first_name', self.first.text().strip()), ('user.surname', self.surname.text().strip()),
                            ('archive.root', self.archive.text().strip() or None), ('pdf.soffice_path', soffice),
-                           ('doc.format.page_size', self.page.currentText()), ('holidays.country', country)):
+                           ('doc.format.page_size', self.page.currentText()), ('holidays.country', country),
+                           ('display.date_format', self.date_format.currentData()),
+                           ('display.time_format', self.time_format.currentData())):
             set_setting(self.conn, key, value)
         super().accept()
 
@@ -361,7 +435,7 @@ class ReportDialog(QDialog):
         self.setWindowTitle(self.tr('Hours report') + f' {year}')
         lay = QVBoxLayout(self)
         view = QTextBrowser()
-        view.setMarkdown(to_markdown(year_report(conn, year)))
+        view.setMarkdown(to_markdown(year_report(conn, year), formats(conn)))
         lay.addWidget(view)
         buttons = QDialogButtonBox(QDialogButtonBox.Close)
         save = buttons.addButton(self.tr('Save to archive'), QDialogButtonBox.ActionRole)

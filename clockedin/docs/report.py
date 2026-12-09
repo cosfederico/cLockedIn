@@ -4,6 +4,7 @@ import datetime as dt
 from dataclasses import dataclass
 
 from clockedin.db import today
+from clockedin.fmt import Formats
 from clockedin.model import fmt_hours
 from clockedin.rules import COUNTED_STATUSES, Calendar, Schedule, day_figures, default_kind, load_schedule
 
@@ -72,10 +73,10 @@ def year_report(conn, year: int, now: dt.date | None = None) -> list[ReportRow]:
     return rows + [total]
 
 
-def to_markdown(rows: list[ReportRow]) -> str:
+def to_markdown(rows: list[ReportRow], f: Formats = Formats()) -> str:
     """Table in the fixed column order; the last row is the total (bold). Netto != Extra months are explained."""
     def cells(r: ReportRow) -> list[str]:
-        label = r.label + (f' (al {r.to_date:%d/%m})' if r.to_date else '')
+        label = r.label + (f' (al {f.d_short(r.to_date)})' if r.to_date else '')
         return [label, fmt_hours(r.contratto), fmt_hours(r.lavorate), fmt_hours(r.permessi),
                 fmt_hours(r.extra, signed=True), fmt_hours(r.netto, signed=True)]
 

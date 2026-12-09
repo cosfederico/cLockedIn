@@ -10,6 +10,7 @@ from clockedin import day_edit as de
 from clockedin import db
 from clockedin.db import today
 from clockedin.docs.build_docx import schedule_intervals
+from clockedin.fmt import formats
 from clockedin.model import DAY, to_interval, to_min
 from clockedin.ui.dialogs import ACTIVITIES, SegmentDialog
 
@@ -87,11 +88,12 @@ class DayPanel(QWidget):
         self.date, self.schedule, self.calendar = date, schedule, calendar
         self.segments = list(self.conn.execute('SELECT * FROM segment WHERE date = ? ORDER BY start',
                                                (date.isoformat(),)))
-        self.title.setText(f'<b>{date:%A %d/%m/%Y}</b><br>{summary}')
+        fm = formats(self.conn)
+        self.title.setText(f'<b>{date:%A} {fm.d(date)}</b><br>{summary}')
         self.table.setRowCount(len(self.segments))
         for i, s in enumerate(self.segments):
             note = (s['note'] or '') + (' 🔒' if s['note_private'] else '')
-            for j, text in enumerate((s['start'], s['end'] or '…', self.tr(ACTIVITIES.get(s['activity'], s['activity'])),
+            for j, text in enumerate((fm.t(s['start']), fm.t(s['end']) if s['end'] else '…', self.tr(ACTIVITIES.get(s['activity'], s['activity'])),
                                       s['source'], s['status'], note)):
                 self.table.setItem(i, j, QTableWidgetItem(text))
         now = today(self.conn)
@@ -126,8 +128,9 @@ class DayPanel(QWidget):
 
     def delete(self):
         seg = self._selected()
+        fm = formats(self.conn)
         if seg and QMessageBox.question(self, self.tr('Delete'), self.tr('Delete the interval {a}–{b}?').format(
-                a=seg['start'], b=seg['end'] or '…')) == QMessageBox.Yes:
+                a=fm.t(seg['start']), b=fm.t(seg['end']) if seg['end'] else '…')) == QMessageBox.Yes:
             db.delete_segment(self.conn, seg['id'])
             self.changed.emit()
 

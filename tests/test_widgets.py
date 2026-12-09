@@ -1,0 +1,67 @@
+import datetime as dt
+import os
+
+os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+
+import pytest  # noqa: E402
+from PySide6.QtCore import Qt  # noqa: E402
+from PySide6.QtTest import QTest  # noqa: E402
+from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget  # noqa: E402
+
+from clockedin.ui.widgets import DateField, TimeEdit  # noqa: E402
+
+
+@pytest.fixture(scope='module')
+def qapp():
+    return QApplication.instance() or QApplication([])
+
+
+def settle(app):
+    app.processEvents()
+    app.processEvents()
+
+
+def test_time_edit_values(qapp):
+    t = TimeEdit()
+    for typed, value in (('1830', '18:30'), ('18', '18:00'), ('9', '09:00'), ('', '')):
+        t.setText(typed)
+        assert t.value() == value
+    t.setText('2561')
+    with pytest.raises(ValueError):
+        t.value()
+    twelve = TimeEdit('18:30', twelve=True)
+    assert twelve.displayText() == '06:30 PM' and twelve.value() == '18:30'
+    for typed, value in (('0630a', '06:30'), ('1200a', '00:00'), ('1215p', '12:15'), ('1830', '18:30')):
+        twelve.setText(typed)
+        assert twelve.value() == value
+
+
+def test_keyboard_flow(qapp):
+    w = QWidget()
+    lay = QVBoxLayout(w)
+    t, d, t2 = TimeEdit(), DateField(dt.date(2026, 1, 1)), TimeEdit()
+    for x in (t, d, t2):
+        lay.addWidget(x)
+    w.show()
+    t.setFocus()
+    settle(qapp)
+    QTest.keyClicks(t, '0905')
+    QTest.keyClick(qapp.focusWidget(), Qt.Key_Tab)
+    settle(qapp)
+    assert qapp.focusWidget() is d.edit
+    QTest.keyClicks(d.edit, '16122026')  # each part jumps to the next by itself
+    assert d.value() == dt.date(2026, 12, 16)
+    QTest.keyClick(d.edit, Qt.Key_Tab)
+    settle(qapp)
+    assert qapp.focusWidget() is t2
+    QTest.keyClick(t2, Qt.Key_Backtab)  # back into the date: lands on its last part (year)
+    settle(qapp)
+    QTest.keyClick(d.edit, Qt.Key_Backtab)
+    QTest.keyClick(d.edit, Qt.Key_Backtab)  # Shift+Tab walks back to the day
+    QTest.keyClicks(d.edit, '03')
+    QTest.keyClick(d.edit, Qt.Key_Tab)  # already moved to the month: Tab only confirms
+    QTest.keyClicks(d.edit, '1')
+    QTest.keyClick(d.edit, Qt.Key_Tab)  # a one-digit month: Tab moves on to the year
+    QTest.keyClicks(d.edit, '2025')
+    assert (t.value(), d.value()) == ('09:05', dt.date(2025, 1, 3))
+    w.close()

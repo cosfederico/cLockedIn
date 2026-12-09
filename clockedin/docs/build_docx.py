@@ -16,6 +16,7 @@ from docx.shared import Cm, Pt, RGBColor
 
 from clockedin.db import DEFAULT_SETTINGS, get_setting, today
 from clockedin.docs.report import MONTHS
+from clockedin.fmt import Formats, formats
 from clockedin.model import DAY, Interval, fmt_hours, subtract, to_interval, total, union
 from clockedin.rules import (CONTRACT_KINDS, COUNTED_STATUSES, Calendar, DayFigures, Schedule, day_figures, default_kind,
                              intervals_of, load_schedule)
@@ -114,13 +115,13 @@ def split_slots(worked: list[Interval], ref: list[Interval]):
     return morning, afternoon, evening
 
 
-def pair(group: list[Interval], dash: bool = False) -> tuple[str, str]:
+def pair(group: list[Interval], dash: bool = False, t=hhmm) -> tuple[str, str]:
     """One interval -> (start, end); two -> ('s1-e1', 's2-e2'); three+ -> ('s1-e1', 's2-e2, s3-e3')."""
     if not group:
         return ('-', '-') if dash else ('', '')
     if len(group) == 1:
-        return hhmm(group[0][0]), hhmm(group[0][1])
-    parts = [f'{hhmm(s)}-{hhmm(e)}' for s, e in group]
+        return t(group[0][0]), t(group[0][1])
+    parts = [f'{t(s)}-{t(e)}' for s, e in group]
     return parts[0], ', '.join(parts[1:])
 
 
@@ -172,11 +173,11 @@ def _merge_absence_blocks(rows: list[Row], span: int) -> None:
             head = c
 
 
-def pure_rows(views: list[DayView], schedule: Schedule) -> list[Row]:
+def pure_rows(views: list[DayView], schedule: Schedule, f: Formats = Formats()) -> list[Row]:
     rows = _header(False)
     body = []
     for v in views:
-        date, luogo = v.date.strftime('%d/%m/%Y'), v.luogo or ''
+        date, luogo = f.d(v.date), v.luogo or ''
         if v.kind in FULL_ABSENCE and v.kind != 'permesso_full':
             body.append(Row([Cell(date), Cell(KIND_LABELS[v.kind], span=7)]))
             continue
@@ -195,17 +196,17 @@ def pure_rows(views: list[DayView], schedule: Schedule) -> list[Row]:
             printed = schedule_intervals(schedule.printed(v.date))
             m, a, _ = split_slots(printed, printed)
             dash = False
-        body.append(Row(_cells(date, *pair(m, dash), *pair(a, dash), fmt_hours(v.figures.pure),
+        body.append(Row(_cells(date, *pair(m, dash, f.t), *pair(a, dash, f.t), fmt_hours(v.figures.pure),
                                _hours(v.permessi), luogo)))
     _merge_absence_blocks(body, 7)
     return rows + body + [_total(8, 5, sum(v.figures.pure for v in views), sum(v.permessi for v in views))]
 
 
-def real_rows(views: list[DayView], schedule: Schedule) -> list[Row]:
+def real_rows(views: list[DayView], schedule: Schedule, f: Formats = Formats()) -> list[Row]:
     rows = _header(True)
     body = []
     for v in views:
-        date, luogo = v.date.strftime('%d/%m/%Y'), v.luogo or ''
+        date, luogo = f.d(v.date), v.luogo or ''
         worked = [] if v.future else v.worked
         if v.kind in FULL_ABSENCE and not worked:
             if v.kind == 'permesso_full':
@@ -219,12 +220,13 @@ def real_rows(views: list[DayView], schedule: Schedule) -> list[Row]:
             continue
         ore, perm = _hours(total(worked)), _hours(v.permessi)
         if v.kind in FULL_ABSENCE:  # absence with some work: label over MATTINO..POMERIGGIO, work in SERA
-            body.append(Row([Cell(date), Cell(KIND_LABELS[v.kind], span=4), *_cells(*pair(worked), ore, perm, luogo)]))
+            body.append(Row([Cell(date), Cell(KIND_LABELS[v.kind], span=4), *_cells(*pair(worked, t=f.t), ore, perm,
+                                                                                   luogo)]))
             continue
         ref = schedule_intervals(schedule.standard(v.date) or schedule.reference())
         m, a, e = split_slots(worked, ref)
         dash = bool(worked) and v.kind == 'workday'
-        body.append(Row(_cells(date, *pair(m, dash), *pair(a, dash), *pair(e), ore, perm, luogo)))
+        body.append(Row(_cells(date, *pair(m, dash, f.t), *pair(a, dash, f.t), *pair(e, t=f.t), ore, perm, luogo)))
     _merge_absence_blocks(body, 9)
     past = [v for v in views if not v.future]
     return rows + body + [_total(10, 7, sum(total(v.worked) for v in past), sum(v.permessi for v in views))]
@@ -402,14 +404,14 @@ def month_context(conn, year: int, month: int, now: dt.date | None = None) -> Co
 def build_pure(conn, year: int, month: int, now: dt.date | None = None):
     ctx, f = month_context(conn, year, month, now), _fmt(conn)
     d = new_document(f, render_pattern(conn, get_setting(conn, 'doc.title_pattern'), year, month))
-    add_table(d, pure_rows(ctx.views, ctx.schedule), f['col_weights.pure'], f)
+    add_table(d, pure_rows(ctx.views, ctx.schedule, formats(conn)), f['col_weights.pure'], f)
     return d
 
 
 def build_real(conn, year: int, month: int, now: dt.date | None = None):
     ctx, f = month_context(conn, year, month, now), _fmt(conn)
     d = new_document(f, render_pattern(conn, get_setting(conn, 'doc.title_pattern'), year, month))
-    add_table(d, real_rows(ctx.views, ctx.schedule), f['col_weights.real'], f)
+    add_table(d, real_rows(ctx.views, ctx.schedule, formats(conn)), f['col_weights.real'], f)
     return d
 
 
@@ -418,7 +420,7 @@ def build_detail(conn, year: int, month: int, variant: str = 'employer', now: dt
     if variant not in ('employer', 'internal'):
         raise ValueError(f'unknown variant {variant!r}')
     internal = variant == 'internal'
-    ctx, f = month_context(conn, year, month, now), _fmt(conn)
+    ctx, f, fm = month_context(conn, year, month, now), _fmt(conn), formats(conn)
     title = render_pattern(conn, get_setting(conn, 'doc.detail_title_pattern'), year, month)
     d = new_document(f, title + (' — uso interno' if internal else ''))
     head = ['Dalle', 'Alle', 'Durata', 'Tipo attività', 'Note'] + (['Fonte', 'Evidenza'] if internal else [])
@@ -433,14 +435,15 @@ def build_detail(conn, year: int, month: int, variant: str = 'employer', now: dt
             continue
         month_extra += v.figures.extra
         names = ' — '.join(ctx.schedule.shown_variations(v.date))
-        heading = (f'{v.date:%d/%m/%Y} ({WEEKDAYS[v.date.weekday()]}) — extra '
+        heading = (f'{fm.d(v.date)} ({WEEKDAYS[v.date.weekday()]}) — extra '
                    f'{fmt_hours(v.figures.extra, signed=True)} (Reale − Puro) — {KIND_NAMES[v.kind]}'
                    + (f' / {v.luogo}' if v.luogo else '') + (f' — {names}' if names else ''))
         d.add_paragraph(heading, style='Heading 2')
         table_rows = [Row(_cells(*head), 'header')]
         for r in rows:
             note = '' if (r.private and not internal) else r.note
-            cells = [r.start, r.end, fmt_hours(r.minutes, signed=True), r.activity, note]
+            cells = [r.start and fm.t(r.start), r.end and fm.t(r.end), fmt_hours(r.minutes, signed=True),
+                     r.activity, note]
             table_rows.append(Row(_cells(*cells, *([r.source, r.evidence] if internal else [])), 'plain'))
             key = r.activity if r.kind == 'work' else {'shortfall': 'Ritardi / uscite anticipate',
                                                        'permesso': 'Permessi'}.get(r.kind, r.activity)
