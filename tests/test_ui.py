@@ -18,14 +18,20 @@ def qapp():
     return QApplication.instance() or QApplication([])
 
 
-@pytest.fixture
-def win(qapp, monkeypatch, tmp_path):
+def PATCHED_MODULES():
+    """Modules that read 'today' (patched to a fixed date in the UI tests)."""
     import clockedin.archive.store as store
     import clockedin.ui.day_panel as day_panel
     import clockedin.ui.dialogs as dialogs
     import clockedin.ui.main_window as main_window
     import clockedin.ui.month_model as month_model
-    for mod in (db, store, day_panel, dialogs, main_window, month_model):
+    return db, store, day_panel, dialogs, main_window, month_model
+
+
+@pytest.fixture
+def win(qapp, monkeypatch, tmp_path):
+    import clockedin.ui.main_window as main_window
+    for mod in PATCHED_MODULES():
         monkeypatch.setattr(mod, 'today', lambda conn=None: TODAY)
     monkeypatch.setattr(QMessageBox, 'question', lambda *a, **k: QMessageBox.Yes)
     monkeypatch.setattr(QMessageBox, 'information', lambda *a, **k: QMessageBox.Ok)

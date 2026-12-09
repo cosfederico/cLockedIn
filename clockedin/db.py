@@ -107,6 +107,11 @@ MIGRATIONS = [
     CREATE INDEX document_month ON document(year, month, kind);
     UPDATE settings SET key = 'doc.format.col_weights.contract' WHERE key = 'doc.format.col_weights.pure';
     """,
+    """
+    -- launches, shutdowns, notifications (no location history): plan §5
+    CREATE TABLE event_log (ts TEXT NOT NULL, kind TEXT NOT NULL, payload TEXT);
+    CREATE INDEX event_log_ts ON event_log(ts);
+    """,
 ]
 
 DEFAULT_SETTINGS = {
@@ -141,6 +146,17 @@ DEFAULT_SETTINGS = {
     'doc.format.col_weights.contract_ore': [1388] * 7 + [1580],
     'doc.format.col_weights.real': [1388] + [1084] * 8 + [1234],
     'doc.format.fixed_layout': True,
+    # background behaviour (plan §8)
+    'app.first_run': None,  # date of the first launch: the missing-entry check never looks before it
+    'autostart': True,  # start at Windows logon
+    'reminders.enabled': True,
+    'reminders.morning_count': 5,  # arrival reminders from the schedule start ...
+    'reminders.morning_step_min': 15,  # ... every 15 min (09:00, 09:15 ... 10:00)
+    'reminders.evening_lead_min': 10,  # first departure reminder before the schedule end (17:50)
+    'reminders.evening_repeat_min': 15,  # then at the end and every 15 min until set
+    'autofill.enabled': False,  # arrival = first launch, departure = exit/shutdown, marked to review
+    'autofill.review': True,  # review autofilled entries at the next launch
+    'background.ignored_missing': [],  # days the user chose to leave empty
     'export.last_dir': None,  # folder chosen in the last export save dialog
     'archive.root': None,  # None = Documents\cLockedIn\Archivio
     'pdf.soffice_path': None,  # None = auto-detect LibreOffice

@@ -1,7 +1,7 @@
 """Main window: month navigation, day table with inline editing, day panel, totals, menus (plan §7.1)."""
 import datetime as dt
 
-from PySide6.QtCore import Qt
+from PySide6.QtCore import Qt, Signal
 from PySide6.QtGui import QAction, QKeySequence
 from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QHBoxLayout, QHeaderView, QLabel,
                                QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter,
@@ -53,9 +53,13 @@ class PlaceDelegate(QStyledItemDelegate):
 
 
 class MainWindow(QMainWindow):
+    settings_changed = Signal()
+
     def __init__(self, conn, backup_dir=None):
         super().__init__()
         self.conn, self.backup_dir = conn, backup_dir
+        self.hide_on_close = False  # set by the tray controller: closing the window keeps the app in the tray
+        self.quit_handler = None  # set by the tray controller: exit prompt before quitting
         self.setWindowTitle('cLockedIn')
         self.model = MonthModel(conn, self)
         self.model.error.connect(self.show_error)
@@ -120,6 +124,19 @@ class MainWindow(QMainWindow):
         self.resize(1400, 820)
         self.go_today()
 
+    def request_quit(self):
+        if self.quit_handler:
+            self.quit_handler()
+        else:
+            self.close()
+
+    def closeEvent(self, event):
+        if self.hide_on_close:  # the window is closed, the app keeps running in the tray
+            event.ignore()
+            self.hide()
+            return
+        super().closeEvent(event)
+
     def showEvent(self, event):
         super().showEvent(event)
         # give the table the width it needs; the day panel takes the rest
@@ -144,7 +161,7 @@ class MainWindow(QMainWindow):
         file.addSeparator()
         action(file, self.tr('Settings…'), self.settings)
         file.addSeparator()
-        action(file, self.tr('Quit'), self.close, 'Ctrl+Q')
+        action(file, self.tr('Quit'), self.request_quit, 'Ctrl+Q')
         day = self.menuBar().addMenu(self.tr('&Day'))
         action(day, self.tr('Add extra hours…'), self.add_extra, 'Ctrl+N')
         action(day, self.tr('Mark absence…'), self.mark_absence)
@@ -263,7 +280,10 @@ class MainWindow(QMainWindow):
                                    parent=self).exec())
 
     def settings(self):
-        self._after(SettingsDialog(self.conn, parent=self).exec())
+        ok = SettingsDialog(self.conn, parent=self).exec()
+        self._after(ok)
+        if ok:
+            self.settings_changed.emit()
 
     def backup(self):
         if not self.backup_dir:

@@ -404,6 +404,15 @@ class SettingsDialog(QDialog):
         form.addRow(self.tr('Time format (app and documents)'), self.time_format)
         form.addRow(self.tr('Page size'), self.page)
         form.addRow(self.tr('Public holidays (country)'), self.country)
+        self.checks = {}
+        for key, label in (('autostart', 'Start with Windows (in the tray)'),
+                           ('reminders.enabled', 'Remind me to record arrival and departure'),
+                           ('autofill.enabled', 'Autofill: arrival = first start of the day, departure = exit / shutdown'),
+                           ('autofill.review', 'Ask me to check autofilled times at the next start')):
+            box = QCheckBox(self.tr(label))
+            box.setChecked(bool(get_setting(conn, key)))
+            self.checks[key] = box
+            form.addRow('', box)
         form.addRow(_buttons(self))
         self.resize(560, 0)
 
@@ -436,7 +445,8 @@ class SettingsDialog(QDialog):
                            ('archive.root', self.archive.text().strip() or None), ('pdf.soffice_path', soffice),
                            ('doc.format.page_size', self.page.currentText()), ('holidays.country', country),
                            ('display.date_format', self.date_format.currentData()),
-                           ('display.time_format', self.time_format.currentData())):
+                           ('display.time_format', self.time_format.currentData()),
+                           *((k, box.isChecked()) for k, box in self.checks.items())):
             set_setting(self.conn, key, value)
         super().accept()
 
