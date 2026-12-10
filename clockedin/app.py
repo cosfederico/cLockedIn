@@ -35,7 +35,9 @@ def self_check(report: Path) -> int:
     import tempfile
     import traceback
     try:
-        for name in ('clockedin.ui.main_window', 'clockedin.ui.tray', 'clockedin.ui.wizard', 'clockedin.ui.archive_view',
+        import pypdfium2  # document preview: the native PDFium library must load and draw
+        pypdfium2.PdfDocument.new().new_page(100, 100).render()
+        for name in ('clockedin.ui.main_window', 'clockedin.ui.home', 'clockedin.ui.preview', 'clockedin.ui.tray', 'clockedin.ui.wizard', 'clockedin.ui.archive_view',
                      'clockedin.ui.agent_dialog', 'clockedin.ui.schedule_dialog', 'clockedin.ui.translator',
                      'clockedin.location', 'clockedin.importers.table_import', 'openpyxl', 'keyring',
                      'winrt.windows.devices.geolocation'):
@@ -90,7 +92,8 @@ def main(argv: list[str] | None = None) -> int:
     server.listen(name)
 
     conn = db.connect(str(path))
-    from clockedin.ui import translator
+    from clockedin.ui import theme, translator
+    theme.apply(app, db.get_setting(conn, 'display.theme'))
     import_now = False
     if db.get_setting(conn, 'schedule.active_template_id') is None:  # a new, empty database: ask first
         from clockedin.ui.wizard import FirstRunWizard

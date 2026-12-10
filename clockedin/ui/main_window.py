@@ -1,21 +1,31 @@
-"""Main window: month navigation, day table with inline editing, day panel, totals, menus (plan §7.1)."""
+"""Main window (plan §7.1): a ribbon on top, then document tabs: Home (the library), Timesheet (the month table or
+week, with the day panel) and closable previews; month totals in the status bar."""
 import datetime as dt
 from pathlib import Path
 
-from PySide6.QtCore import Qt, Signal
-from PySide6.QtGui import QAction, QKeySequence
-from PySide6.QtWidgets import (QAbstractItemView, QComboBox, QFileDialog, QHBoxLayout, QHeaderView, QLabel,
-                               QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter, QStackedWidget,
-                               QStyledItemDelegate, QTableView, QVBoxLayout, QWidget)
+from PySide6.QtCore import QSize, Qt, QUrl, Signal
+from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout,
+                               QHeaderView, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter,
+                               QStackedWidget, QStyledItemDelegate, QTabBar, QTableView, QTabWidget, QToolButton,
+                               QVBoxLayout, QWidget)
 
 from clockedin import day_edit as de
 from clockedin import db
+from clockedin.archive import store
+from clockedin.docs.pdf import PdfUnavailable
 from clockedin.db import today
 from clockedin.db import get_setting, set_setting
 from clockedin.importers import common
 from clockedin.fmt import formats
 from clockedin.i18n import N_
+from clockedin.ui import theme
 from clockedin.ui.calendar_view import WeekView
+from clockedin.ui.doc_actions import kind_label
+from clockedin.ui.home import HomePage, month_name
+from clockedin.ui.home import tr as tr_home
+from clockedin.ui.preview import DocumentPreview
+from clockedin.ui.ribbon import Ribbon
 from clockedin.ui.day_panel import DayPanel
 from clockedin.ui.review import EvidenceImportDialog, ReviewDialog
 from clockedin.ui.dialogs import (AbsenceDialog, AutofillDialog, ExportDialog, ImportDialog, LunchDialog,
@@ -69,6 +79,7 @@ class MainWindow(QMainWindow):
         self.hide_on_close = False  # set by the tray controller: closing the window keeps the app in the tray
         self.quit_handler = None  # set by the tray controller: exit prompt before quitting
         self.setWindowTitle('cLockedIn')
+        self.setWindowIcon(theme.icon('clock', 'accent', 64))
         self.model = MonthModel(conn, self)
         self.model.error.connect(self.show_error)
         self.model.changed.connect(self.refresh_side)
@@ -90,66 +101,375 @@ class MainWindow(QMainWindow):
 
         self.panel = DayPanel(conn)
         self.panel.changed.connect(self.model.reload)
-
-        self.month_label = QLabel()
-        self.month_label.setAlignment(Qt.AlignCenter)
-        self.month_label.setMinimumWidth(160)
-        nav = QHBoxLayout()
-        for text, slot in (('◀', lambda: self.shift(-1)), (None, None), ('▶', lambda: self.shift(1))):
-            if text is None:
-                nav.addWidget(self.month_label)
-                continue
-            b = QPushButton(text)
-            b.setFixedWidth(36)
-            b.clicked.connect(slot)
-            nav.addWidget(b)
-        today_btn = QPushButton(self.tr('Today'))
-        today_btn.clicked.connect(self.go_today)
-        nav.addWidget(today_btn)
-        nav.addStretch()
-        self.review_btn = QPushButton()
-        self.review_btn.setToolTip(self.tr('Extra time found by imports: accept or reject it'))
-        self.review_btn.clicked.connect(self.review)
-        nav.addWidget(self.review_btn)
-        import_btn = QPushButton(self.tr('Import'))
-        import_menu = QMenu(import_btn)
-        for text, slot in ((self.tr('Timesheets (Word, Excel)…'), self.import_legacy),
-                           (self.tr('Phone calls (CSV)…'), lambda: self.import_evidence('calls')),
-                           (self.tr('Google Timeline (JSON)…'), lambda: self.import_evidence('timeline')),
-                           (self.tr('Chat to analyse (WhatsApp, Teams)…'), self.import_chat)):
-            import_menu.addAction(text, slot)
-        import_btn.setMenu(import_menu)
-        nav.addWidget(import_btn)
-        arch = QPushButton(self.tr('Archive'))
-        arch.setToolTip(self.tr('Documents, history, extra hours across months, sources (Ctrl+Shift+A)'))
-        arch.clicked.connect(self.open_archive)
-        nav.addWidget(arch)
-        b = QPushButton(self.tr('Autofill…'))
-        b.setToolTip(self.tr('Fill working days without times with the contract schedule'))
-        b.clicked.connect(self.autofill)
-        nav.addWidget(b)
-        self.totals = QLabel()
-
-        self.splitter = splitter = QSplitter()
         self.week = WeekView(conn)
         self.week.day_selected.connect(self.select_day)
         self.week.segment_clicked.connect(self.edit_segment)
         self.week.add_requested.connect(self.add_extra_at)
+
+        self._actions()
+        self.ribbon = self._ribbon()
+        self.timesheet = self._timesheet_page()
+        self.home = HomePage(conn, self)
+        self.tabs = QTabWidget()
+        self.tabs.setObjectName('DocTabs')
+        self.tabs.setDocumentMode(True)
+        self.tabs.setTabsClosable(True)
+        self.tabs.setMovable(True)
+        self.tabs.tabCloseRequested.connect(self.close_tab)
+        self.tabs.currentChanged.connect(self._tab_changed)
+        for widget, icon, text in ((self.home, 'home', self.tr('Home')), (self.timesheet, 'table', self.tr('Timesheet'))):
+            i = self.tabs.addTab(widget, theme.icon(icon, 'accent', 20), text)
+            self.tabs.tabBar().setTabButton(i, QTabBar.RightSide, None)  # always there
+        central = QWidget()
+        lay = QVBoxLayout(central)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.setSpacing(0)
+        lay.addWidget(self.ribbon)
+        lay.addWidget(self.tabs, 1)
+        self.setCentralWidget(central)
+        self.totals = QLabel()
+        self.totals.setContentsMargins(0, 0, 10, 0)
+        self.statusBar().addPermanentWidget(self.totals)
+        self.resize(1440, 880)
+        self.go_today()
+        self.tabs.setCurrentWidget(self.home)
+
+    # --- building blocks ---------------------------------------------------------------------------------------
+    def _act(self, name: str, text: str, icon: str, slot, shortcut: str | None = None, tip: str | None = None,
+             checkable: bool = False) -> QAction:
+        a = QAction(theme.icon(icon), text, self)
+        a.triggered.connect(lambda *_: slot())
+        a.setCheckable(checkable)
+        if shortcut:
+            a.setShortcut(QKeySequence(shortcut))
+        tip = tip or text
+        a.setToolTip(f'{tip} ({shortcut})' if shortcut else tip)
+        self.addAction(a)  # shortcuts work without a menu bar
+        self.act[name] = a
+        return a
+
+    def _actions(self):
+        self.act: dict[str, QAction] = {}
+        A = self._act
+        A('today', self.tr('Today'), 'calendar', self.go_today, 'Ctrl+T', self.tr('Go to today'))
+        A('prev', self.tr('Previous'), 'prev', lambda: self.shift(-1), 'Alt+Left', self.tr('Previous month or week'))
+        A('next', self.tr('Next'), 'next', lambda: self.shift(1), 'Alt+Right', self.tr('Next month or week'))
+        A('extra', self.tr('Extra hours'), 'add', self.add_extra, 'Ctrl+N', self.tr('Add extra hours to the selected day'))
+        A('absence', self.tr('Absence'), 'plane', self.mark_absence, None,
+          self.tr('Holiday, sick leave or leave for the selected days'))
+        A('lunch', self.tr('Lunch'), 'cup', self.set_lunch, None, self.tr('Change or skip the lunch break'))
+        A('special', self.tr('Special schedule'), 'schedule', self.special_schedule, None,
+          self.tr('Different hours for this day only'))
+        A('clear', self.tr('Clear day'), 'delete', self.clear_day, None, self.tr('Remove all times, absences and notes'))
+        A('autofill', self.tr('Autofill'), 'bolt', self.autofill, None,
+          self.tr('Fill working days without times with the contract schedule'))
+        A('review', self.tr('Review'), 'review', self.review, None, self.tr('Extra time found by imports: accept or reject it'))
+        A('table', self.tr('Table'), 'table', lambda: self.set_mode('table'), 'Ctrl+1', self.tr('Month as a table'), True)
+        A('week', self.tr('Week'), 'week', lambda: self.set_mode('week'), 'Ctrl+2', self.tr('Week as a calendar'), True)
+        group = QActionGroup(self)
+        for k in ('table', 'week'):
+            group.addAction(self.act[k])
+        self.act['table'].setChecked(True)
+        A('home', self.tr('Home'), 'home', self.show_home, 'Ctrl+H', self.tr('Your documents by year and month'))
+        A('export', self.tr('Export'), 'export', self.export_month, 'Ctrl+E', self.tr('Save a month document where you want'))
+        A('preview', self.tr('Preview'), 'eye', lambda: self.preview_draft('contratto', 'employer', self.model.year,
+                                                                           self.model.month),
+          'Ctrl+P', self.tr('See the month documents with the current data'))
+        A('generate', self.tr('Generate'), 'add', lambda: self.generate_all(self.model.year, self.model.month, 'docx'),
+          None, self.tr('Make the month documents and keep them in the archive'))
+        A('report', self.tr('Hours report'), 'report', self.show_report, None, self.tr('Hours and balance month by month'))
+        A('archive', self.tr('Archive'), 'archive', self.open_archive, 'Ctrl+Shift+A',
+          self.tr('Overview, documents, extra hours, days, sources and history'))
+        A('extra_list', self.tr('Extra hours'), 'chart', lambda: self.open_archive(2), None,
+          self.tr('Every piece of extra time over any period'))
+        A('history', self.tr('History'), 'history', lambda: self.open_archive(5), None,
+          self.tr('Every change, with undo'))
+        A('search', self.tr('Search'), 'search', lambda: (self.search_box.setFocus(), self.search_box.selectAll()),
+          'Ctrl+K', self.tr('Search notes, chats and documents'))
+        A('imp_sheets', self.tr('Timesheets'), 'import_', self.import_legacy, None,
+          self.tr('Import old timesheets (Word, Excel)'))
+        A('imp_calls', self.tr('Phone calls'), 'phone', lambda: self.import_evidence('calls'), None,
+          self.tr('Find extra time in a call log (CSV)'))
+        A('imp_timeline', self.tr('Timeline'), 'pin', lambda: self.import_evidence('timeline'), None,
+          self.tr('Find extra time in a Google Timeline export (JSON)'))
+        A('imp_chat', self.tr('Chats'), 'chat', self.import_chat, None,
+          self.tr('Find out-of-hours work in a WhatsApp or Teams export'))
+        A('schedule', self.tr('Work schedule'), 'calendar', self.edit_schedule, None,
+          self.tr('Your contract hours, variations and days off'))
+        A('settings', self.tr('Settings'), 'settings', self.settings, 'Ctrl+,')
+        A('backup', self.tr('Backup now'), 'cloud', self.backup)
+        A('folder', self.tr('Open archive folder'), 'folder',
+          lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(store.archive_root(self.conn)))))
+        A('quit', self.tr('Quit'), 'power', self.request_quit, 'Ctrl+Q')
+        A('close_tab', self.tr('Close tab'), 'close', lambda: self.close_tab(self.tabs.currentIndex()), 'Ctrl+W')
+
+    def _ribbon(self) -> Ribbon:
+        r, a = Ribbon(), self.act
+        r.file.setText(self.tr('File'))
+        file = QMenu(r.file)
+        for k in ('home', 'export', None, 'schedule', 'settings', None, 'backup', 'folder', None, 'quit'):
+            file.addSeparator() if k is None else file.addAction(a[k])
+        r.file.setMenu(file)
+        home = r.page(self.tr('Home'))
+        g = home.group(self.tr('Go to'))
+        g.large(a['today'])
+        g.small(a['prev'])
+        g.small(a['next'])
+        g = home.group(self.tr('Record'))
+        g.large(a['extra'])
+        g.large(a['absence'])
+        g.small(a['lunch'])
+        g.small(a['special'])
+        g.small(a['clear'])
+        g = home.group(self.tr('Fill in'))
+        g.large(a['autofill'])
+        g.large(a['review'])
+        g = home.group(self.tr('View'))
+        g.large(a['table'])
+        g.large(a['week'])
+
+        docs = r.page(self.tr('Documents'))
+        g = docs.group(self.tr('This month'))
+        g.large(a['preview'], self._sheets_menu(lambda k, v: self.preview_draft(k, v, self.model.year,
+                                                                                 self.model.month)))
+        menu = QMenu(self)
+        for fmt, label in (('docx', self.tr('All as Word (DOCX)')), ('pdf', self.tr('All as PDF'))):
+            menu.addAction(theme.icon('pdf' if fmt == 'pdf' else 'document'), label,
+                           lambda fmt=fmt: self.generate_all(self.model.year, self.model.month, fmt))
+        g.large(a['generate'], menu)
+        g.large(a['export'])
+        g = docs.group(self.tr('Library'))
+        g.large(a['home'])
+        g.large(a['archive'])
+        g.large(a['report'])
+        g = docs.group(self.tr('Look back'))
+        g.large(a['extra_list'])
+        g.large(a['history'])
+        g.large(a['search'])
+
+        imp = r.page(self.tr('Import'))
+        g = imp.group(self.tr('Timesheets'))
+        g.large(a['imp_sheets'])
+        g = imp.group(self.tr('Find extra time in'))
+        g.large(a['imp_calls'])
+        g.large(a['imp_timeline'])
+        g.large(a['imp_chat'])
+        g = imp.group(self.tr('Proposals'))
+        g.large(a['review'])
+
+        setup = r.page(self.tr('Setup'))
+        g = setup.group(self.tr('Your work'))
+        g.large(a['schedule'])
+        g = setup.group(self.tr('App'))
+        g.large(a['settings'])
+        g.large(a['backup'])
+        g.large(a['folder'])
+
+        self.search_box = QLineEdit()
+        self.search_box.setObjectName('SearchBox')
+        self.search_box.setPlaceholderText(self.tr('Search notes, chats, documents (Ctrl+K)'))
+        self.search_box.addAction(theme.icon('search', 'muted'), QLineEdit.LeadingPosition)
+        self.search_box.returnPressed.connect(lambda: self.open_search(self.search_box.text()))
+        r.add_corner(self.search_box)
+        return r
+
+    def _sheets_menu(self, slot) -> QMenu:
+        from clockedin.ui.home import SHEETS
+        menu = QMenu(self)
+        for kind, variant, title, _ in SHEETS:
+            menu.addAction(theme.icon('document'), tr_home(title), lambda k=kind, v=variant: slot(k, v))
+        return menu
+
+    def _timesheet_page(self) -> QWidget:
+        page = QWidget()
+        page.setObjectName('Canvas')
+        head = QHBoxLayout()
+        head.setSpacing(6)
+        for key in ('prev', 'next'):
+            b = QToolButton()
+            b.setDefaultAction(self.act[key])
+            b.setIconSize(QSize(18, 18))
+            head.addWidget(b)
+        self.month_label = QLabel()
+        self.month_label.setObjectName('H1')
+        self.month_label.setMinimumWidth(230)
+        head.addWidget(self.month_label)
+        today_btn = QPushButton(self.tr('Today'))
+        today_btn.clicked.connect(self.go_today)
+        head.addWidget(today_btn)
+        head.addStretch()
+        seg = QWidget()
+        seg.setObjectName('Segment')
+        sl = QHBoxLayout(seg)
+        sl.setContentsMargins(0, 0, 0, 0)
+        sl.setSpacing(0)
+        for key in ('table', 'week'):
+            b = QToolButton()
+            b.setDefaultAction(self.act[key])
+            b.setToolButtonStyle(Qt.ToolButtonTextBesideIcon)
+            b.setIconSize(QSize(16, 16))
+            sl.addWidget(b)
+        head.addWidget(seg)
+        # a message bar, as in Office: shown only when imports left something to decide
+        self.info_bar = QFrame()
+        self.info_bar.setObjectName('InfoBar')
+        bar = QHBoxLayout(self.info_bar)
+        bar.setContentsMargins(10, 4, 6, 4)
+        icon = QLabel()
+        icon.setPixmap(theme.icon('review', 'accent', 18).pixmap(18, 18))
+        bar.addWidget(icon)
+        self.info_text = QLabel()
+        bar.addWidget(self.info_text, 1)
+        self.review_btn = QPushButton(self.tr('Review'))
+        self.review_btn.setProperty('accent', True)
+        self.review_btn.setToolTip(self.tr('Extra time found by imports: accept or reject it'))
+        self.review_btn.clicked.connect(self.review)
+        bar.addWidget(self.review_btn)
+        self.splitter = splitter = QSplitter()
         self.stack = QStackedWidget()
         self.stack.addWidget(self.view)
         self.stack.addWidget(self.week)
         splitter.addWidget(self.stack)
         splitter.addWidget(self.panel)
         splitter.setStretchFactor(0, 1)
-        central = QWidget()
-        lay = QVBoxLayout(central)
-        lay.addLayout(nav)
+        lay = QVBoxLayout(page)
+        lay.setContentsMargins(16, 10, 16, 10)
+        lay.setSpacing(8)
+        lay.addLayout(head)
+        lay.addWidget(self.info_bar)
         lay.addWidget(splitter, 1)
-        lay.addWidget(self.totals)
-        self.setCentralWidget(central)
-        self._menus()
-        self.resize(1400, 820)
-        self.go_today()
+        return page
+
+    # --- tabs -------------------------------------------------------------------------------------------------
+    def _tab_changed(self, i: int):
+        if self.tabs.widget(i) is self.home:
+            self.home.refresh()
+        elif self.tabs.widget(i) is self.timesheet:
+            self._size_split()
+
+    def show_home(self):
+        self.tabs.setCurrentWidget(self.home)
+
+    def show_timesheet(self):
+        self.tabs.setCurrentWidget(self.timesheet)
+
+    def close_tab(self, i: int):
+        w = self.tabs.widget(i)
+        if w in (self.home, self.timesheet):
+            return
+        if isinstance(w, DocumentPreview):
+            w.close_file()
+        self.tabs.removeTab(i)
+        w.deleteLater()
+
+    def _open_tab(self, widget, icon: str, title: str):
+        i = self.tabs.addTab(widget, theme.icon(icon, 'accent', 20), title)
+        self.tabs.setTabToolTip(i, title)
+        close = QToolButton()
+        close.setIcon(theme.icon('close', 'muted', 16))
+        close.setIconSize(QSize(10, 10))
+        close.setToolTip(self.tr('Close (Ctrl+W)'))
+        close.clicked.connect(lambda: self.close_tab(self.tabs.indexOf(widget)))
+        self.tabs.tabBar().setTabButton(i, QTabBar.RightSide, close)
+        self.tabs.setCurrentIndex(i)
+
+    def open_month(self, year: int, month: int):
+        self.load(year, month, select=today(self.conn) if (year, month) == (today(self.conn).year,
+                                                                             today(self.conn).month) else None)
+        self.show_timesheet()
+
+    def documents_changed(self):
+        self.home.refresh()
+        if getattr(self, 'archive_dialog', None) is not None and self.tabs.indexOf(self.archive_dialog) >= 0:
+            self.archive_dialog.reload()
+
+    def preview_document(self, doc):
+        for i in range(self.tabs.count()):  # already open: just show it
+            w = self.tabs.widget(i)
+            if isinstance(w, DocumentPreview) and not w.draft and str(w.path) == doc['path']:
+                self.tabs.setCurrentIndex(i)
+                return
+        when = f"{month_name(doc['month'])} {doc['year']}" if doc['month'] else str(doc['year'])
+        title = f'{kind_label(doc)} · {when}' + (f" · v{doc['version']}" if doc['status'] == 'superato' else '')
+        w = DocumentPreview(self.conn, doc['path'], title, doc=doc)
+        w.edit_requested.connect(self.open_month)
+        w.changed.connect(self.documents_changed)
+        self._open_tab(w, 'pdf' if doc['format'] == 'pdf' else 'document', title)
+
+    def preview_draft(self, kind: str, variant: str, year: int, month: int):
+        """The sheet as it would be generated now, without saving it."""
+        import tempfile
+        from clockedin.ui.home import SHEETS
+        from clockedin.ui.preview import CACHE
+        for i in range(self.tabs.count()):
+            w = self.tabs.widget(i)
+            if isinstance(w, DocumentPreview) and w.draft and (w.draft['kind'], w.draft['variant'], w.draft['year'],
+                                                                 w.draft['month']) == (kind, variant, year, month):
+                self.close_tab(i)  # rebuilt below with the current data
+                break
+        try:
+            doc = store.build_document(self.conn, kind, year, month, variant)
+            CACHE.mkdir(parents=True, exist_ok=True)
+            folder = Path(tempfile.mkdtemp(dir=CACHE, prefix='draft-'))
+            path = folder / f'{store.export_stem(self.conn, kind, year, month, variant)}.docx'
+            doc.save(path)
+        except (ValueError, OSError, LookupError) as e:
+            QMessageBox.warning(self, self.tr('Preview'), tr_error(e))
+            return
+        name = next(tr_home(t) for k, v, t, _ in SHEETS if (k, v) == (kind, variant))
+        title = f'{name} · {month_name(month)} {year}'
+        w = DocumentPreview(self.conn, path, title, draft={'kind': kind, 'variant': variant, 'year': year,
+                                                            'month': month})
+        w.edit_requested.connect(self.open_month)
+        w.save_draft.connect(lambda d, fmt, w=w: self.generate(d['kind'], d['variant'], d['year'], d['month'], fmt, w))
+        self._open_tab(w, 'eye', title)
+
+    def _export_gate(self, year: int, month: int) -> bool:
+        issues = store.export_issues(self.conn, year, month, tr=tr_error)
+        if not issues:
+            return True
+        shown = '\n'.join(issues[:25]) + ('\n…' if len(issues) > 25 else '')
+        return QMessageBox.question(self, self.tr('Generate'), self.tr('This month has entries to check:') +
+                                    f'\n\n{shown}\n\n' + self.tr('Export anyway?')) == QMessageBox.Yes
+
+    def _export(self, kind, variant, year, month, fmt) -> Path | None:
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            return store.export(self.conn, kind, year, month, fmt, variant)
+        except (ValueError, PdfUnavailable, OSError, LookupError) as e:
+            QApplication.restoreOverrideCursor()
+            QMessageBox.warning(self, self.tr('Generate'), tr_error(e))
+            return None
+        finally:
+            if QApplication.overrideCursor():
+                QApplication.restoreOverrideCursor()
+
+    def generate(self, kind: str, variant: str, year: int, month: int, fmt: str, draft_tab=None):
+        """Generate one sheet into the archive and show it."""
+        if not self._export_gate(year, month):
+            return
+        path = self._export(kind, variant, year, month, fmt)
+        if path is None:
+            return
+        if draft_tab is not None and self.tabs.indexOf(draft_tab) >= 0:
+            self.close_tab(self.tabs.indexOf(draft_tab))
+        self.statusBar().showMessage(self.tr('Saved in the archive: ') + str(path), 8000)
+        self.documents_changed()
+        doc = self.conn.execute("SELECT * FROM document WHERE path = ? AND status != 'superato'", (str(path),)).fetchone()
+        if doc:
+            self.preview_document(doc)
+
+    def generate_all(self, year: int, month: int, fmt: str):
+        """The three sheets for the employer, in one go."""
+        if not self._export_gate(year, month):
+            return
+        done = [p for kind, variant in (('contratto', 'employer'), ('reale', 'employer'), ('dettaglio', 'employer'))
+                if (p := self._export(kind, variant, year, month, fmt))]
+        self.documents_changed()
+        if done:
+            self.statusBar().showMessage(self.tr('{n} documents saved in the archive').format(n=len(done)), 8000)
+            self.home.select(('month', year, month))
+            self.show_home()
 
     def request_quit(self):
         if self.quit_handler:
@@ -166,52 +486,23 @@ class MainWindow(QMainWindow):
 
     def showEvent(self, event):
         super().showEvent(event)
-        # give the table the width it needs; the day panel takes the rest
+        self._size_split()
+
+    def _size_split(self):
+        """Give the table the width it needs; the day panel takes the rest."""
+        if self.splitter.width() < 400:
+            return
         need = (self.view.horizontalHeader().length() + self.view.verticalScrollBar().sizeHint().width()
                 + 2 * self.view.frameWidth() + 32)
         total = self.splitter.width()
         self.splitter.setSizes([min(need, total - 320), max(320, total - need)])
 
-    # --- menus -----------------------------------------------------------------------------------------
-    def _menus(self):
-        def action(menu, text, slot, shortcut=None):
-            a = QAction(text, self)
-            a.triggered.connect(slot)
-            if shortcut:
-                a.setShortcut(QKeySequence(shortcut))
-            menu.addAction(a)
-            return a
-        file = self.menuBar().addMenu(self.tr('&File'))
-        action(file, self.tr('Export month…'), self.export_month, 'Ctrl+E')
-        action(file, self.tr('Archive…'), self.open_archive, 'Ctrl+Shift+A')
-        action(file, self.tr('Search…'), self.open_search, 'Ctrl+K')
-        action(file, self.tr('Hours report…'), self.show_report)
-        action(file, self.tr('Backup now'), self.backup)
-        file.addSeparator()
-        action(file, self.tr('Work schedule…'), self.edit_schedule)
-        action(file, self.tr('Settings…'), self.settings)
-        file.addSeparator()
-        action(file, self.tr('Quit'), self.request_quit, 'Ctrl+Q')
-        view = self.menuBar().addMenu(self.tr('&View'))
-        action(view, self.tr('Table'), lambda: self.set_mode('table'), 'Ctrl+1')
-        action(view, self.tr('Week'), lambda: self.set_mode('week'), 'Ctrl+2')
-        day = self.menuBar().addMenu(self.tr('&Day'))
-        action(day, self.tr('Add extra hours…'), self.add_extra, 'Ctrl+N')
-        action(day, self.tr('Mark absence…'), self.mark_absence)
-        action(day, self.tr('Set lunch…'), self.set_lunch)
-        action(day, self.tr('Special schedule for this day…'), self.special_schedule)
-        action(day, self.tr('Clear day'), self.clear_day)
-
     def context_menu(self, pos):
         if not self.view.indexAt(pos).isValid():
             return
         menu = QMenu(self)
-        menu.addAction(self.tr('Mark absence…'), self.mark_absence)
-        menu.addAction(self.tr('Set lunch…'), self.set_lunch)
-        menu.addAction(self.tr('Add extra hours…'), self.add_extra)
-        menu.addAction(self.tr('Special schedule for this day…'), self.special_schedule)
-        menu.addSeparator()
-        menu.addAction(self.tr('Clear day'), self.clear_day)
+        for key in ('extra', 'absence', 'lunch', 'special', None, 'clear'):
+            menu.addSeparator() if key is None else menu.addAction(self.act[key])
         menu.exec(self.view.viewport().mapToGlobal(pos))
 
     # --- navigation ------------------------------------------------------------------------------------
@@ -223,7 +514,6 @@ class MainWindow(QMainWindow):
 
     def load(self, year: int, month: int, select: dt.date | None = None):
         self.model.load(year, month)
-        self.month_label.setText(f'<b>{self.tr(MONTHS[month - 1])} {year}</b>')
         self.apply_spans()
         fit_columns(self.view)
         if select and select.month == month and select.year == year:
@@ -243,11 +533,14 @@ class MainWindow(QMainWindow):
 
     def set_mode(self, mode: str):
         self.stack.setCurrentWidget(self.week if mode == 'week' else self.view)
+        self.act[mode].setChecked(True)
+        self.show_timesheet()
         if not self.current_date():
             self.select_day(today(self.conn))
         self.refresh_side()
 
     def select_day(self, d: dt.date):
+        self.show_timesheet()
         if (d.year, d.month) != (self.model.year, self.model.month):
             self.load(d.year, d.month, select=d)
         else:
@@ -287,13 +580,14 @@ class MainWindow(QMainWindow):
             self.week.set_week(d, self.model.schedule, self.model.calendar)
             end = self.week.monday + dt.timedelta(days=6)
             fm = formats(self.conn)
-            self.month_label.setText(f'<b>{fm.d_short(self.week.monday)} – {fm.d_short(end)} {end.year}</b>')
+            self.month_label.setText(f'{fm.d_short(self.week.monday)} – {fm.d_short(end)} {end.year}')
         else:
-            self.month_label.setText(f'<b>{self.tr(MONTHS[self.model.month - 1])} {self.model.year}</b>')
+            self.month_label.setText(f'{self.tr(MONTHS[self.model.month - 1])} {self.model.year}')
         self.totals.setText(self.model.summary())
         n = len(common.proposed(self.conn))
-        self.review_btn.setText(self.tr('Review proposals ({n})').format(n=n))
-        self.review_btn.setVisible(bool(n))
+        self.info_text.setText(self.tr('Imports found extra time ({n}): accept or reject it.').format(n=n))
+        self.info_bar.setVisible(bool(n))
+        self.act['review'].setText(self.tr('Review') + (f' ({n})' if n else ''))
         d = self.current_date()
         if d:
             row = self.model.rows[d.day - 1]
@@ -340,10 +634,12 @@ class MainWindow(QMainWindow):
         self._after(True)
 
     def export_month(self):
-        ExportDialog(self.conn, self.model.year, self.model.month, parent=self).exec()
+        if ExportDialog(self.conn, self.model.year, self.model.month, parent=self).exec():
+            self.documents_changed()
 
-    def show_report(self):
-        ReportDialog(self.conn, self.model.year, parent=self).exec()
+    def show_report(self, year: int | None = None):
+        ReportDialog(self.conn, year or self.model.year, parent=self).exec()
+        self.documents_changed()
 
     def import_legacy(self):
         from clockedin.ui.mapping_dialog import load_timesheets
@@ -395,15 +691,27 @@ class MainWindow(QMainWindow):
             else:
                 QMessageBox.information(self, self.tr('Chat'), self.tr('No out-of-hours work found.'))
 
-    def open_archive(self):
+    def open_archive(self, page: int | None = None):
+        """The archive opens as a tab next to the documents; asking again shows the same tab."""
         from clockedin.ui.archive_view import ArchiveDialog
-        self.archive_dialog = ArchiveDialog(self.conn, self, self.model.year, parent=self)
-        self.archive_dialog.show()  # non-modal: browse while using the main window
+        a = getattr(self, 'archive_dialog', None)
+        if a is None or self.tabs.indexOf(a) < 0:
+            a = self.archive_dialog = ArchiveDialog(self.conn, self, self.model.year)
+            a.setWindowFlags(Qt.Widget)
+            self._open_tab(a, 'archive', self.tr('Archive'))
+        else:
+            a.reload()
+        self.tabs.setCurrentWidget(a)
+        if page is not None:
+            a.tabs.setCurrentIndex(page)
 
-    def open_search(self):
+    def open_search(self, text: str = ''):
         from clockedin.ui.archive_view import SearchDialog
         self.search_dialog = SearchDialog(self.conn, self, parent=self)
+        self.search_dialog.query.setText(text or self.search_box.text())
         self.search_dialog.show()
+        if self.search_dialog.query.text():
+            self.search_dialog.run()
 
     def review(self):
         ReviewDialog(self.conn, self.model.schedule, self.model.calendar, parent=self).exec()
@@ -427,6 +735,7 @@ class MainWindow(QMainWindow):
         ok = SettingsDialog(self.conn, parent=self).exec()
         self._after(ok)
         if ok:
+            self.home.refresh()
             self.settings_changed.emit()
 
     def backup(self):

@@ -23,6 +23,7 @@ all settings. No personal data is shipped or stored in this repository.
 | 10 | Generic `.docx`/`.xlsx` import with column mapping | Done |
 | 11 | i18n | Done |
 | 12 | Packaging, first-run wizard, schedule editor | Done |
+| 13 | Redesign: ribbon, Home library, document previews, structured inputs | Done |
 
 ## Install
 
@@ -63,7 +64,7 @@ python -m venv .venv
 
 Data lives in `%APPDATA%\cLockedIn\clockedin.db`, with a daily backup in `%APPDATA%\cLockedIn\backup\`
 (last 30 kept). On first run a Mon–Fri 09:00–13:00 / 14:00–18:00 schedule is created; set your name and
-surname in *File → Settings* before exporting documents.
+surname in *File → Settings* (or *Setup → Settings*) before exporting documents.
 
 ## Stage 0: legacy `.docx` reader
 
@@ -210,14 +211,14 @@ last time you were seen near the office instead of the exit time.
 
 ## Stage 8: week calendar
 
-*View → Week* (Ctrl+2; *Table* is Ctrl+1): Monday to Sunday from 00 to 24 h, the expected schedule outlined, time
+*Home → View → Week* (Ctrl+2; *Table* is Ctrl+1): Monday to Sunday from 00 to 24 h, the expected schedule outlined, time
 blocks coloured by activity (proposed and autofilled ones dotted), absences named in the day header, non-working
 days shaded. Click a block to edit it, double-click an empty spot to add extra hours there (rounded to 15 min),
 click a day to show it in the day panel. ◀ ▶ move by a week. (`clockedin/ui/calendar_view.py`)
 
 ## Stage 9: archive, history, search
 
-*Archive* (button, or Ctrl+Shift+A) opens a window per year:
+*Documents → Archive* (or Ctrl+Shift+A) opens a tab per year:
 
 | Tab | What |
 |---|---|
@@ -228,7 +229,7 @@ click a day to show it in the day panel. ◀ ▶ move by a week. (`clockedin/ui/
 | Sources | Imported files with their period, runs, proposals accepted / rejected |
 | History | Every change to days and times with its origin (you, import, autofill, review, geolocation, restore, undo). **Undo** reverts the whole operation (e.g. an import) and refuses if a row changed again later |
 
-*Search* (Ctrl+K): notes, evidence quotes, chat messages and document names; double-click jumps to the day or
+*Search* (the box at the top right, Ctrl+K): notes, evidence quotes, chat messages and document names; double-click jumps to the day or
 opens the file.
 
 | Module | What |
@@ -266,15 +267,43 @@ Error messages from the core are shown translated when they are fixed text; mess
 
 ## Stage 12: schedule editor, first-run wizard, packaging
 
-- *File → Work schedule*: schedules (one in use, several possible, e.g. for another job), the week (hours per
-  weekday as text, `09:00-13:00, 14:00-18:00`), **variations** (days, optional period, hours, *Contract* or
+- *File → Work schedule*: schedules (one in use, several possible, e.g. for another job), the week (time ranges
+  per weekday), **variations** (days, optional period, hours, *Contract* or
   *Real only*, whether the Contract sheet prints them — with a warning when the printed hours don't add up to the
   contract), **days off** of your own (once or every year), and a live preview of any date.
-  *Day → Special schedule for this day* sets a one-day schedule. (`clockedin/ui/schedule_dialog.py`)
+  *Home → Record → Special schedule* sets a one-day schedule. (`clockedin/ui/schedule_dialog.py`)
 - A new, empty database opens the **first-run wizard** (`clockedin/ui/wizard.py`): languages, name, week,
   public-holiday country (from the Windows region), office position and location option, archive folder,
   start with Windows / reminders / autofill, and importing existing timesheets right away.
 - Packaging: `packaging/build.py`, `packaging/clockedin.iss` (see *Build the installer*).
+
+## Stage 13: redesign
+
+The look and the organisation follow familiar Office and Acrobat patterns (`clockedin/ui/theme.py`):
+
+- **Ribbon** (`ribbon.py`): a *File* menu and the tabs *Home* (go to, record, fill in, view), *Documents* (preview,
+  generate, export, library, archive, report, look back), *Import* and *Setup*. Every button is an action with a
+  tooltip and, where it makes sense, a shortcut; double-click a ribbon tab to fold the ribbon. Search box at the top
+  right (Ctrl+K).
+- **Document tabs** below the ribbon: *Home*, *Timesheet* (the month table or week, with the day panel and a message
+  bar when imports left something to review) and closable tabs for previews and the archive (Ctrl+W).
+- **Home** (`home.py`), the start page: a library tree (Home, Recent files, years, months with their file count).
+  *Home* greets you with this month's figures, anything to check before sending, the month's four document cards
+  and the recent files. A *year* shows twelve month tiles (balance, files, out-of-date files, missing days,
+  proposals; months before you started tracking are *Not tracked*). A *month* shows its figures, one card per
+  document (up to date / data changed since / not generated yet; preview, generate or regenerate as DOCX or PDF,
+  save a copy, open, show in folder, mark final or sent, edit the data) and every file with all its versions
+  (right-click: restore an older version, or restore the month data a file was made from).
+- **Preview tabs** (`preview.py`): pages drawn with PDFium (`pypdfium2`, free), zoom (Ctrl+wheel), fit to width,
+  page count; *Save a copy* (download again anywhere), *Open* with the default program, *Edit data* (opens the
+  month in the timesheet). Word files are converted once with LibreOffice and cached; without LibreOffice a
+  simplified reading of the text and tables is shown. *Preview* on a card that has no file yet shows a **draft**
+  built from the current data, which can be saved to the archive from its tab.
+- **Structured inputs** (`widgets.py`): hours are time ranges of two `__:__` fields with add/remove buttons (week,
+  variations, special schedule; *Copy Monday to Tuesday–Friday*), the holiday country is a list of countries by
+  name, the office position is two coordinate fields with *Use current position*. No free text is parsed.
+- **Settings** as a category list (You, Documents, Appearance, Background, Chat analysis); *Appearance → Theme*:
+  same as Windows, light or dark.
 
 ## Tests
 

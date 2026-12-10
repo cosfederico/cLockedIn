@@ -31,7 +31,8 @@ def to_pdf(docx_path: Path, out_dir: Path, soffice: str | None, timeout: int = 1
         raise PdfUnavailable(INSTALL_HINT)
     out_dir.mkdir(parents=True, exist_ok=True)
     # a private profile so a LibreOffice window the user has open does not swallow the conversion
-    with tempfile.TemporaryDirectory(prefix='clockedin-lo-') as profile:
+    # ignore_cleanup_errors: LibreOffice's helper process may still hold the profile for a moment after exiting
+    with tempfile.TemporaryDirectory(prefix='clockedin-lo-', ignore_cleanup_errors=True) as profile:
         cmd = [soffice, f'-env:UserInstallation={Path(profile).as_uri()}', '--headless', '--norestore',
                '--convert-to', 'pdf', '--outdir', str(out_dir), str(docx_path)]
         try:

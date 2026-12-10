@@ -2,42 +2,69 @@
 import datetime as dt
 import json
 
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QHBoxLayout,
-                               QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton, QTableWidget,
+from PySide6.QtCore import Qt, Signal
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFormLayout, QGridLayout,
+                               QHBoxLayout, QInputDialog, QLabel, QLineEdit, QMessageBox, QPushButton, QTableWidget,
                                QTableWidgetItem, QTabWidget, QVBoxLayout, QWidget)
 
 from clockedin import db
 from clockedin.db import get_setting, set_setting
 from clockedin.fmt import formats
 from clockedin.i18n import N_
-from clockedin.model import format_intervals, parse_intervals
+from clockedin.model import format_intervals
 from clockedin.rules import Rule, Schedule
 from clockedin.ui.dialogs import date_field
 from clockedin.ui.month_model import WEEKDAYS, WEEKDAYS_LONG, tr
 from clockedin.ui.translator import tr_error
-from clockedin.ui.widgets import fit_columns
+from clockedin.ui.widgets import IntervalsEdit, fit_columns
 
 SCOPES = {'contract': N_('Contract (changes contracted hours)'), 'real': N_('Real only (expected hours, not the contract)')}
-HINT = '09:00-13:00, 14:00-18:00'
 
 
-class BaseWeek(QTableWidget):
-    """One row per weekday, hours as text ('09:00-13:00, 14:00-18:00'; empty = day off). Also used by the wizard."""
+class BaseWeek(QWidget):
+    """One line per weekday with its time ranges (none = day off). Also used by the first-run wizard."""
+    changed = Signal()
 
-    def __init__(self, intervals_by_day: dict[int, list] | None = None, parent=None):
-        super().__init__(7, 1, parent)
-        self.setHorizontalHeaderLabels([tr('Hours') + f'  ({HINT})'])
-        self.setVerticalHeaderLabels([tr(WEEKDAYS_LONG[i]) for i in range(7)])
-        self.horizontalHeader().setStretchLastSection(True)
+    def __init__(self, intervals_by_day: dict[int, list] | None = None, twelve: bool = False, parent=None):
+        super().__init__(parent)
+        grid = QGridLayout(self)
+        grid.setHorizontalSpacing(14)
+        grid.setVerticalSpacing(6)
+        self.days: list[IntervalsEdit] = []
         for d in range(7):
-            self.setItem(d, 0, QTableWidgetItem(format_intervals((intervals_by_day or {}).get(d, []))))
+            name = QLabel(tr(WEEKDAYS_LONG[d]))
+            name.setMinimumWidth(90)
+            edit = IntervalsEdit((intervals_by_day or {}).get(d, []), twelve=twelve)
+            edit.changed.connect(self.changed)
+            grid.addWidget(name, d, 0)
+            grid.addWidget(edit, d, 1)
+            self.days.append(edit)
+        copy = QPushButton(self.tr('Copy Monday to Tuesday–Friday'))
+        copy.setProperty('flat', True)
+        copy.clicked.connect(self.copy_monday)
+        grid.addWidget(copy, 7, 1, Qt.AlignLeft)
+        grid.setColumnStretch(1, 1)
+
+    def copy_monday(self):
+        try:
+            monday = self.days[0].value()
+        except ValueError as e:
+            QMessageBox.warning(self, self.tr('Work schedule'), f'{tr(WEEKDAYS_LONG[0])}: {tr_error(e)}')
+            return
+        for d in range(1, 5):
+            self.days[d].set_value(monday)
+        self.changed.emit()
+
+    def set_value(self, by_day: dict[int, list]) -> None:
+        for d in range(7):
+            self.days[d].set_value(by_day.get(d, []))
 
     def value(self) -> dict[int, list]:
         """Raises ValueError naming the weekday with bad hours."""
         out = {}
         for d in range(7):
             try:
-                out[d] = parse_intervals(self.item(d, 0).text())
+                out[d] = self.days[d].value()
             except ValueError as e:
                 raise ValueError(f'{tr(WEEKDAYS_LONG[d])}: {tr_error(e)}') from None
         return out
@@ -73,8 +100,8 @@ class VariationDialog(QDialog):
         self.from_, self.to_ = date_field(conn, rule.get('valid_from') or today), date_field(conn, rule.get('valid_to') or today)
         self.has_from.setChecked(bool(rule.get('valid_from')))
         self.has_to.setChecked(bool(rule.get('valid_to')))
-        self.hours = QLineEdit(format_intervals(rule.get('intervals', [])))
-        self.hours.setPlaceholderText(HINT)
+        self.hours = IntervalsEdit(rule.get('intervals', []), twelve=formats(conn).time == '12h',
+                                   empty_text=self.tr('No hours: a day off'))
         self.scope = QComboBox()
         for k, v in SCOPES.items():
             self.scope.addItem(self.tr(v), k)
@@ -102,7 +129,7 @@ class VariationDialog(QDialog):
     def accept(self):
         days = [d for d, b in enumerate(self.days) if b.isChecked()]
         try:
-            hours = parse_intervals(self.hours.text())
+            hours = self.hours.value()
         except ValueError as e:
             QMessageBox.warning(self, self.windowTitle(), tr_error(e))
             return
@@ -146,7 +173,7 @@ class ScheduleDialog(QDialog):
         lay.addLayout(top)
         tabs = QTabWidget()
         lay.addWidget(tabs)
-        self.base = BaseWeek()
+        self.base = BaseWeek(twelve=formats(conn).time == '12h')
         tabs.addTab(self.base, self.tr('Week'))
         var = QWidget()
         vl = QVBoxLayout(var)
@@ -187,7 +214,7 @@ class ScheduleDialog(QDialog):
         prev = QHBoxLayout()
         self.preview_date = date_field(conn, dt.date.today())
         self.preview_date.dateChanged.connect(self.preview)
-        self.base.itemChanged.connect(self.preview)
+        self.base.changed.connect(self.preview)
         self.preview_label = QLabel()
         prev.addWidget(QLabel(self.tr('Preview')))
         prev.addWidget(self.preview_date)
@@ -218,10 +245,7 @@ class ScheduleDialog(QDialog):
                     by_day[d] = rule['intervals']
             else:
                 self.variations.append(rule)
-        self.base.blockSignals(True)
-        for d in range(7):
-            self.base.item(d, 0).setText(format_intervals(by_day.get(d, [])))
-        self.base.blockSignals(False)
+        self.base.set_value(by_day)
         self.fill_variations()
 
     def new_template(self):
@@ -358,8 +382,7 @@ class OverrideDialog(QDialog):
         for k, v in SCOPES.items():
             self.scope.addItem(self.tr(v), k)
         self.scope.setCurrentIndex(1)
-        self.hours = QLineEdit()
-        self.hours.setPlaceholderText(HINT + ' — ' + self.tr('empty = no hours that day'))
+        self.hours = IntervalsEdit(twelve=formats(conn).time == '12h', empty_text=self.tr('No hours that day'))
         self.show_ = QCheckBox(self.tr('Print these hours on the Contract sheet'))
         form.addRow(self.tr('Applies to'), self.scope)
         form.addRow(self.tr('Hours'), self.hours)
@@ -376,7 +399,7 @@ class OverrideDialog(QDialog):
     def load(self):
         row = self.conn.execute('SELECT * FROM day_schedule_override WHERE date = ? AND scope = ?',
                                 (self.date.isoformat(), self.scope.currentData())).fetchone()
-        self.hours.setText(format_intervals(json.loads(row['intervals'])) if row else '')
+        self.hours.set_value([tuple(i) for i in json.loads(row['intervals'])] if row else [])
         self.show_.setChecked(bool(row['show']) if row else False)
 
     def remove(self):
@@ -385,7 +408,7 @@ class OverrideDialog(QDialog):
 
     def accept(self):
         try:
-            hours = parse_intervals(self.hours.text())
+            hours = self.hours.value()
         except ValueError as e:
             QMessageBox.warning(self, self.windowTitle(), tr_error(e))
             return

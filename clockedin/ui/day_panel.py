@@ -61,6 +61,7 @@ class DayPanel(QWidget):
         self.date: dt.date | None = None
         self.schedule = self.calendar = None
         self.title = QLabel()
+        self.title.setObjectName('DayTitle')
         self.title.setWordWrap(True)
         self.bar = TimelineBar()
         self.table = QTableWidget(0, 6)
@@ -69,13 +70,17 @@ class DayPanel(QWidget):
         self.table.horizontalHeader().setSectionResizeMode(5, QHeaderView.Stretch)
         self.table.setSelectionBehavior(QTableWidget.SelectRows)
         self.table.setEditTriggers(QTableWidget.NoEditTriggers)
+        self.table.verticalHeader().hide()
+        self.table.setShowGrid(False)
         self.table.doubleClicked.connect(self.edit)
         buttons = QHBoxLayout()
         self.btn_add, self.btn_edit = QPushButton(self.tr('Add…')), QPushButton(self.tr('Edit…'))
         self.btn_del, self.btn_ok = QPushButton(self.tr('Delete')), QPushButton(self.tr('Confirm'))
         self.btn_ok.setToolTip(self.tr('Accept a proposed or automatically filled interval'))
-        for b, slot in ((self.btn_add, self.add), (self.btn_edit, self.edit), (self.btn_del, self.delete),
-                        (self.btn_ok, self.confirm)):
+        from clockedin.ui import theme
+        for b, slot, icon in ((self.btn_add, self.add, 'add'), (self.btn_edit, self.edit, 'edit'),
+                              (self.btn_del, self.delete, 'delete'), (self.btn_ok, self.confirm, 'check')):
+            b.setIcon(theme.icon(icon, 'text', 18))
             b.clicked.connect(slot)
             buttons.addWidget(b)
         lay = QVBoxLayout(self)
@@ -90,7 +95,7 @@ class DayPanel(QWidget):
         self.segments = list(self.conn.execute('SELECT * FROM segment WHERE date = ? ORDER BY start',
                                                (date.isoformat(),)))
         fm = formats(self.conn)
-        self.title.setText(f'<b>{weekday(date, long=True)} {fm.d(date)}</b><br>{summary}')
+        self.title.setText(f'<span style="font-size:13pt; font-weight:600">{weekday(date, long=True)} {fm.d(date)}</span><br>{summary}')
         self.table.setRowCount(len(self.segments))
         for i, s in enumerate(self.segments):
             note = (s['note'] or '') + (' 🔒' if s['note_private'] else '')

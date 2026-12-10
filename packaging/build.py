@@ -43,6 +43,7 @@ def pyinstaller(ico: Path) -> Path:
             '--collect-submodules', 'holidays',  # countries are imported by name at run time
             '--collect-data', 'docx', '--collect-data', 'tzdata',
             '--collect-submodules', 'winrt', '--collect-submodules', 'keyring',
+            '--collect-all', 'pypdfium2', '--collect-all', 'pypdfium2_raw',  # PDFium library for the preview
             str(ROOT / 'packaging' / 'launcher.py')]
     subprocess.run(args, check=True, cwd=ROOT)
     return DIST / 'cLockedIn'

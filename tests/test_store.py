@@ -83,8 +83,8 @@ def test_detail_variants_and_export_gate(conn):
     assert a.name == 'ORARIO_ROSSI_Luglio_26_Dettaglio.docx' and b.name == 'ORARIO_ROSSI_Luglio_26_Dettaglio_interno.docx'
     db.add_segment(conn, dt.date(2026, 7, 2), '20:00', '21:00', 'remote', 'agent:x', status='proposed', now=NOW)
     issues = store.export_issues(conn, 2026, 7, now=NOW)
-    assert '02/07: 1 da rivedere (proposed)' in issues
-    assert '03/07: giorno lavorativo senza orari' in issues
+    assert '02/07: 1 to review (proposed by an import)' in issues
+    assert '03/07: working day without times' in issues
     assert not any(i.startswith('01/07') for i in issues)
 
 
@@ -105,4 +105,4 @@ def test_report_export_and_backup(conn, tmp_path):
 def test_export_gate_open_segment(conn):
     db.add_segment(conn, dt.date(2026, 7, 6), '09:00', None, 'office', 'manual', now=NOW)
     issues = store.export_issues(conn, 2026, 7, now=NOW)
-    assert '06/07: uscita mancante' in issues and not any(i.startswith('06/07: giorno') for i in issues)
+    assert '06/07: departure missing' in issues and not any(i.startswith('06/07: working') for i in issues)

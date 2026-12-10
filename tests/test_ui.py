@@ -25,7 +25,9 @@ def PATCHED_MODULES():
     import clockedin.ui.dialogs as dialogs
     import clockedin.ui.main_window as main_window
     import clockedin.ui.month_model as month_model
-    return db, store, day_panel, dialogs, main_window, month_model
+    import clockedin.ui.home as home
+    import clockedin.archive.index as index
+    return db, store, day_panel, dialogs, main_window, month_model, home, index
 
 
 @pytest.fixture
@@ -220,3 +222,65 @@ def test_week_view(win, qapp):
     assert (win.model.month, win.week.monday) == (7, dt.date(2026, 7, 6))
     win.set_mode('table')
     assert not win.week_mode()
+
+
+def test_home_library_generate_and_preview(win, monkeypatch):
+    """Home lists the months; a card generates a sheet into the archive and opens it in a preview tab;
+    a draft previews without saving and can be saved from its tab."""
+    from clockedin.ui.preview import DocumentPreview
+    from clockedin.ui.home import Tile
+    db.add_segment(win.conn, dt.date(2026, 6, 16), '09:00', '13:00', 'office', 'manual', now=TODAY)
+    home = win.home
+    assert win.tabs.currentWidget() is home
+    home.select(('year', 2026))
+    tiles = home.content.findChildren(Tile)
+    assert len(tiles) == 12 and not tiles[6].isEnabled()  # July 2026 has not started
+    home.select(('month', 2026, 6))
+    win.generate('reale', 'employer', 2026, 6, 'docx')
+    doc = win.conn.execute("SELECT * FROM document WHERE kind = 'reale'").fetchone()
+    assert doc and doc['month'] == 6
+    tab = win.tabs.currentWidget()
+    assert isinstance(tab, DocumentPreview) and tab.path.name.endswith('_Reale.docx') and tab.doc['id'] == doc['id']
+    win.preview_document(doc)  # already open: the same tab, not a second one
+    assert sum(isinstance(win.tabs.widget(i), DocumentPreview) for i in range(win.tabs.count())) == 1
+    n = win.tabs.count()
+    win.preview_draft('contratto', 'employer', 2026, 6)
+    draft = win.tabs.currentWidget()
+    assert win.tabs.count() == n + 1 and draft.draft and draft.path.exists()
+    assert not win.conn.execute("SELECT 1 FROM document WHERE kind = 'contratto'").fetchone()  # nothing saved yet
+    draft.save_draft.emit(draft.draft, 'docx')
+    assert win.conn.execute("SELECT 1 FROM document WHERE kind = 'contratto'").fetchone()
+    assert win.tabs.indexOf(draft) < 0  # the draft tab gave way to the saved file
+    win.close_tab(win.tabs.indexOf(win.home))  # Home and Timesheet stay
+    assert win.tabs.indexOf(win.home) >= 0
+    home.select(('month', 2026, 6))
+    assert 'Up to date' in [lab.text() for lab in home.content.findChildren(__import__('PySide6.QtWidgets').QtWidgets.QLabel)]
+
+
+def test_preview_without_libreoffice(qapp, tmp_path, monkeypatch):
+    """No LibreOffice: a Word file is still readable (text and tables), with a note saying why it looks plain."""
+    import clockedin.ui.preview as pv
+    from clockedin.docs import build_docx as b
+    from test_build_docx import new_db
+    conn = new_db()
+    path = tmp_path / 'x.docx'
+    b.build_real(conn, 2026, 6, now=TODAY).save(path)
+    monkeypatch.setattr(pv, 'find_soffice', lambda *a: None)
+    w = pv.DocumentPreview(conn, path, 'x')
+    w.load()
+    assert w.stack.currentWidget() is w.text
+    text = w.text.toPlainText()
+    assert 'LibreOffice' in text and '01/06/2026' in text
+    html = pv.docx_html(path)
+    assert 'colspan="2"' in html  # merged header cells stay merged
+
+
+def test_archive_opens_as_one_tab(win):
+    n = win.tabs.count()
+    win.open_archive(5)
+    a = win.tabs.currentWidget()
+    assert a is win.archive_dialog and a.tabs.currentIndex() == 5 and win.tabs.count() == n + 1
+    win.open_archive(2)
+    assert win.tabs.count() == n + 1 and a.tabs.currentIndex() == 2
+    win.close_tab(win.tabs.indexOf(a))
+    assert win.tabs.count() == n

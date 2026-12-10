@@ -18,6 +18,7 @@ from clockedin.docs.pdf import find_soffice, to_pdf
 from clockedin.docs.report import month_row, to_markdown, year_report
 from clockedin.docs.labels import labels
 from clockedin.fmt import formats
+from clockedin.i18n import N_
 
 FOLDERS = {'contratto': 'Contratto', 'reale': 'Reale', 'dettaglio': 'Dettaglio'}
 SUFFIX = {'contratto': '', 'reale': '_Reale', 'dettaglio': '_Dettaglio'}
@@ -58,19 +59,24 @@ def _settings_snapshot(conn) -> dict:
     return snap
 
 
-def export_issues(conn, year: int, month: int, now: dt.date | None = None) -> list[str]:
-    """What to warn about before exporting (plan §6.1 export gate): unreviewed entries and days without times."""
+def export_issues(conn, year: int, month: int, now: dt.date | None = None, tr=lambda text: text) -> list[str]:
+    """What to warn about before exporting (plan §6.1 export gate): unreviewed entries and days without times.
+    tr: translates the message templates (the app language); English by default."""
     now = now or today(conn)
+    fm = formats(conn)
     first = dt.date(year, month, 1)
     rng = (first.isoformat(), (first.replace(day=28) + dt.timedelta(days=4)).replace(day=1).isoformat())
-    issues = [f'{dt.date.fromisoformat(r["date"]):%d/%m}: {r["n"]} da rivedere ({r["status"]})' for r in conn.execute(
+    status = {'proposed': tr(N_('proposed by an import')), 'autofill_pending': tr(N_('filled in automatically'))}
+    issues = [tr(N_('{date}: {n} to review ({what})')).format(
+        date=fm.d_short(dt.date.fromisoformat(r['date'])), n=r['n'], what=status[r['status']]) for r in conn.execute(
         "SELECT date, status, count(*) n FROM segment WHERE date >= ? AND date < ? AND status IN "
         "('proposed', 'autofill_pending') GROUP BY date, status ORDER BY date", rng)]
     open_days = {r['date'] for r in conn.execute(
         'SELECT DISTINCT date FROM segment WHERE "end" IS NULL AND date >= ? AND date < ?', (rng[0], now.isoformat()))}
-    issues += [f'{dt.date.fromisoformat(d):%d/%m}: uscita mancante' for d in sorted(open_days) if d < rng[1]]
+    issues += [tr(N_('{date}: departure missing')).format(date=fm.d_short(dt.date.fromisoformat(d)))
+               for d in sorted(open_days) if d < rng[1]]
     ctx = b.month_context(conn, year, month, now)
-    issues += [f'{v.date:%d/%m}: giorno lavorativo senza orari' for v in ctx.views
+    issues += [tr(N_('{date}: working day without times')).format(date=fm.d_short(v.date)) for v in ctx.views
                if v.kind == 'workday' and not v.future and not v.segments and not v.permessi
                and v.date.isoformat() not in open_days]
     return issues
@@ -104,6 +110,13 @@ def export_stem(conn, kind: str, year: int, month: int, variant: str = 'employer
     return stem
 
 
+def build_document(conn, kind: str, year: int, month: int, variant: str = 'employer', now: dt.date | None = None):
+    """The python-docx Document of a month sheet, not saved anywhere (export and the draft preview use it)."""
+    if kind == 'dettaglio':
+        return b.build_detail(conn, year, month, variant, now or today(conn))
+    return (b.build_contract if kind == 'contratto' else b.build_real)(conn, year, month, now or today(conn))
+
+
 def export(conn, kind: str, year: int, month: int, fmt: str = 'docx', variant: str = 'employer',
            now: dt.date | None = None, copy_to: Path | None = None) -> Path:
     """Generate a month document from the DB into the archive and register it; returns the archive path.
@@ -112,10 +125,8 @@ def export(conn, kind: str, year: int, month: int, fmt: str = 'docx', variant: s
         raise ValueError(f'cannot export {kind!r} as {fmt!r}')
     now = now or today(conn)
     stem = export_stem(conn, kind, year, month, variant)
-    if kind == 'dettaglio':
-        doc = b.build_detail(conn, year, month, variant, now)
-    else:
-        doc = (b.build_contract if kind == 'contratto' else b.build_real)(conn, year, month, now)
+    doc = build_document(conn, kind, year, month, variant, now)
+    if kind != 'dettaglio':
         variant = None
     docs = archive_root(conn) / str(year) / 'Documenti'
     folder, storico = docs / FOLDERS[kind], docs / 'Storico'

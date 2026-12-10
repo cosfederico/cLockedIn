@@ -151,6 +151,7 @@ DEFAULT_SETTINGS = {
     'doc.language': 'it',  # generated documents and reports: 'it' or 'en'
     'display.date_format': 'dd/MM/yyyy',  # app and documents; see clockedin.fmt.DATE_FORMATS
     'display.time_format': '24h',  # '24h' or '12h' (AM/PM)
+    'display.theme': 'system',  # 'system', 'light' or 'dark'
     'user.first_name': '',
     'user.surname': '',
     # placeholders: {SURNAME} {NAME} {Month} {Mmm} {yy} {yyyy} {suffix}

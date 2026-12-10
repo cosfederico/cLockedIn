@@ -2,12 +2,12 @@
 import datetime as dt
 from pathlib import Path
 
-import holidays
 from PySide6.QtCore import QDate, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
-                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QMessageBox, QPushButton, QSpinBox,
-                               QTableWidget, QTableWidgetItem, QTabWidget, QTextBrowser, QVBoxLayout, QWidget)
+                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
+                               QPushButton, QSpinBox, QStackedWidget, QTableWidget, QTableWidgetItem, QTextBrowser,
+                               QVBoxLayout, QWidget)
 
 from clockedin.i18n import N_
 from clockedin import day_edit as de
@@ -21,7 +21,7 @@ from clockedin.importers import legacy_import as li
 from clockedin.fmt import DATE_FORMATS, Formats, formats
 from clockedin.i18n import APP_LANGUAGES
 from clockedin.model import fmt_hours
-from clockedin.ui.widgets import DateField, TimeEdit
+from clockedin.ui.widgets import CountryBox, DateField, PositionField, TimeEdit
 from clockedin.ui.translator import tr_error
 
 ACTIVITIES = {'office': N_('Office'), 'remote': N_('Remote'), 'phone_call': N_('Phone call'),
@@ -292,7 +292,7 @@ class ExportDialog(QDialog):
         form.addRow(_buttons(self, self.tr('Export')))
 
     def accept(self):
-        issues = store.export_issues(self.conn, self.year, self.month)
+        issues = store.export_issues(self.conn, self.year, self.month, tr=tr_error)
         if issues:
             shown = '\n'.join(issues[:25]) + ('\n…' if len(issues) > 25 else '')
             answer = QMessageBox.question(self, self.windowTitle(),
@@ -373,9 +373,18 @@ class SettingsDialog(QDialog):
         self.conn = conn
         self.setWindowTitle(self.tr('Settings'))
         outer = QVBoxLayout(self)
-        self.tabs = QTabWidget()
-        outer.addWidget(self.tabs)
-        form = self.tab(self.tr('General'))
+        outer.setContentsMargins(0, 0, 0, 12)
+        body = QHBoxLayout()
+        body.setSpacing(0)
+        self.nav = QListWidget()
+        self.nav.setObjectName('Nav')
+        self.nav.setFixedWidth(200)
+        self.pages = QStackedWidget()
+        self.nav.currentRowChanged.connect(self.pages.setCurrentIndex)
+        body.addWidget(self.nav)
+        body.addWidget(self.pages, 1)
+        outer.addLayout(body, 1)
+        form = self.tab(self.tr('You'), 'person')
         self.first = QLineEdit(get_setting(conn, 'user.first_name'))
         self.surname = QLineEdit(get_setting(conn, 'user.surname'))
         self.archive = QLineEdit(str(store.archive_root(conn)))
@@ -385,12 +394,15 @@ class SettingsDialog(QDialog):
         self.page = QComboBox()
         self.page.addItems(list(PAGE_SIZES_CM))
         self.page.setCurrentText(get_setting(conn, 'doc.format.page_size'))
-        self.country = QLineEdit(get_setting(conn, 'holidays.country') or '')
-        self.country.setPlaceholderText(self.tr('two-letter code, e.g. IT; empty = none'))
         form.addRow(self.tr('First name'), self.first)
         form.addRow(self.tr('Surname (used in document names)'), self.surname)
-        form.addRow(self.tr('Archive folder'), self._with_browse(self.archive, folder=True))
-        form.addRow(self.tr('LibreOffice (soffice.exe)'), self._with_browse(self.soffice, folder=False))
+        self.country = CountryBox(get_setting(conn, 'holidays.country'))
+        form.addRow(self.tr('Public holidays'), self.country)
+        self.office = PositionField(get_setting(conn, 'office.lat'), get_setting(conn, 'office.lon'))
+        form.addRow(self.tr('Office position'), self.office)
+        docs = self.tab(self.tr('Documents'), 'document')
+        docs.addRow(self.tr('Archive folder'), self._with_browse(self.archive, folder=True))
+        docs.addRow(self.tr('LibreOffice (soffice.exe)'), self._with_browse(self.soffice, folder=False))
         self.date_format = QComboBox()
         sample = dt.date(2026, 12, 31)
         for key in DATE_FORMATS:
@@ -406,25 +418,18 @@ class SettingsDialog(QDialog):
             for code, name in options.items():
                 box.addItem(name, code)
             box.setCurrentIndex(max(0, box.findData(get_setting(conn, key))))
-        form.addRow(self.tr('App language (after a restart)'), self.app_language)
-        form.addRow(self.tr('Document language'), self.doc_language)
-        form.addRow(self.tr('Date format (app and documents)'), self.date_format)
-        form.addRow(self.tr('Time format (app and documents)'), self.time_format)
-        form.addRow(self.tr('Page size'), self.page)
-        form.addRow(self.tr('Public holidays (country)'), self.country)
-        self.office = QLineEdit(', '.join(str(get_setting(conn, k)) for k in ('office.lat', 'office.lon'))
-                                if get_setting(conn, 'office.lat') is not None else '')
-        self.office.setPlaceholderText(self.tr('latitude, longitude — e.g. 45.4642, 9.1900'))
-        here = QPushButton(self.tr('Use current position'))
-        here.setToolTip(self.tr('Ask Windows for your position now (you must be at the office)'))
-        here.clicked.connect(self._office_here)
-        row = QWidget()
-        lay = QHBoxLayout(row)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(self.office)
-        lay.addWidget(here)
-        form.addRow(self.tr('Office position'), row)
-        form = self.tab(self.tr('Background'))
+        docs.addRow(self.tr('Document language'), self.doc_language)
+        docs.addRow(self.tr('Page size'), self.page)
+        look = self.tab(self.tr('Appearance'), 'eye')
+        self.theme = QComboBox()
+        for key, text in (('system', self.tr('Same as Windows')), ('light', self.tr('Light')), ('dark', self.tr('Dark'))):
+            self.theme.addItem(text, key)
+        self.theme.setCurrentIndex(max(0, self.theme.findData(get_setting(conn, 'display.theme'))))
+        look.addRow(self.tr('Theme (after a restart)'), self.theme)
+        look.addRow(self.tr('App language (after a restart)'), self.app_language)
+        look.addRow(self.tr('Date format (app and documents)'), self.date_format)
+        look.addRow(self.tr('Time format (app and documents)'), self.time_format)
+        form = self.tab(self.tr('Background'), 'clock')
         self.checks = {}
         for key, label in (('autostart', 'Start with Windows (in the tray)'),
                            ('reminders.enabled', 'Remind me to record arrival and departure'),
@@ -438,30 +443,33 @@ class SettingsDialog(QDialog):
             self.checks[key] = box
             form.addRow('', box)
         self._agent_tab()
-        outer.addWidget(_buttons(self))
-        self.resize(620, 0)
+        box = _buttons(self)
+        box.setContentsMargins(12, 0, 12, 0)
+        outer.addWidget(box)
+        self.resize(860, 520)
 
-    def _office_here(self):
-        from PySide6.QtGui import QGuiApplication
-        from clockedin import location
-        QGuiApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
-            lat, lon = location.current_position(timeout_s=15)
-        except location.LocationUnavailable as e:
-            QMessageBox.warning(self, self.windowTitle(), tr_error(e))
-            return
-        finally:
-            QGuiApplication.restoreOverrideCursor()
-        self.office.setText(f'{lat:.6f}, {lon:.6f}')
-
-    def tab(self, title: str) -> QFormLayout:
+    def tab(self, title: str, icon: str) -> QFormLayout:
+        """A category: an entry in the list on the left, a form on the right."""
+        from clockedin.ui import theme
         page = QWidget()
-        self.tabs.addTab(page, title)
-        return QFormLayout(page)
+        outer = QVBoxLayout(page)
+        outer.setContentsMargins(24, 16, 24, 8)
+        head = QLabel(title)
+        head.setObjectName('H1')
+        outer.addWidget(head)
+        form = QFormLayout()
+        form.setVerticalSpacing(10)
+        form.setLabelAlignment(Qt.AlignLeft)
+        outer.addLayout(form)
+        outer.addStretch()
+        self.pages.addWidget(page)
+        QListWidgetItem(theme.icon(icon, 'muted', 20), title, self.nav)
+        self.nav.setCurrentRow(0)
+        return form
 
     def _agent_tab(self):
         from clockedin.agent import providers
-        form = self.tab(self.tr('Chat analysis'))
+        form = self.tab(self.tr('Chat analysis'), 'chat')
         self.provider = QComboBox()
         self.provider.addItem(self.tr('Automatic (first available)'), '')
         for name in providers.detect():
@@ -503,19 +511,7 @@ class SettingsDialog(QDialog):
         return w
 
     def accept(self):
-        country = self.country.text().strip().upper() or None
-        if country and country not in holidays.list_supported_countries():
-            QMessageBox.warning(self, self.windowTitle(), self.tr('Unknown country code: ') + country)
-            return
-        office = (None, None)
-        if self.office.text().strip():
-            try:
-                office = tuple(float(x) for x in self.office.text().replace(';', ',').split(','))
-                if len(office) != 2 or not (-90 <= office[0] <= 90 and -180 <= office[1] <= 180):
-                    raise ValueError
-            except ValueError:
-                QMessageBox.warning(self, self.windowTitle(), self.tr('Office position: write latitude, longitude'))
-                return
+        country, office = self.country.code(), self.office.value()
         soffice = self.soffice.text().strip() or None
         if soffice and not find_soffice(soffice):
             QMessageBox.warning(self, self.windowTitle(), self.tr('LibreOffice not found at that path.'))
@@ -525,6 +521,7 @@ class SettingsDialog(QDialog):
                            ('doc.format.page_size', self.page.currentText()), ('holidays.country', country),
                            ('display.date_format', self.date_format.currentData()),
                            ('display.time_format', self.time_format.currentData()),
+                           ('display.theme', self.theme.currentData()),
                            ('app.language', self.app_language.currentData()),
                            ('doc.language', self.doc_language.currentData()),
                            ('office.lat', office[0]), ('office.lon', office[1]),

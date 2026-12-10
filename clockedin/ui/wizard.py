@@ -12,6 +12,7 @@ from clockedin.docs.pdf import find_soffice
 from clockedin.i18n import APP_LANGUAGES
 from clockedin.ui.schedule_dialog import BaseWeek
 from clockedin.ui.translator import tr_error
+from clockedin.ui.widgets import CountryBox, PositionField
 
 STANDARD = {d: [('09:00', '13:00'), ('14:00', '18:00')] for d in range(5)}
 
@@ -66,10 +67,8 @@ class FirstRunWizard(QWizard):
         self.addPage(p)
 
         p = Page(self.tr('Holidays and office'))
-        self.country = QLineEdit(system_country() or '')
-        self.country.setPlaceholderText(self.tr('two-letter code, e.g. IT; empty = none'))
-        self.office = QLineEdit()
-        self.office.setPlaceholderText(self.tr('latitude, longitude — e.g. 45.4642, 9.1900'))
+        self.country = CountryBox(system_country())
+        self.office = PositionField()
         self.use_location = QCheckBox(self.tr('Use my location to fill Place (office / remote); only the decision is '
                                               'kept, never the position'))
         p.form.addRow(self.tr('Public holidays (country)'), self.country)
@@ -105,29 +104,14 @@ class FirstRunWizard(QWizard):
                 raise ValueError(self.tr('The week needs at least one working day.'))
             if self.currentPage() is self.page(2):
                 self.week.value()
-            if self.currentPage() is self.page(3):
-                self._office()
-                code = self.country.text().strip().upper()
-                if code and code not in holidays.list_supported_countries():
-                    raise ValueError(self.tr('Unknown country code: ') + code)
         except ValueError as e:
             QMessageBox.warning(self, self.windowTitle(), tr_error(e))
             return False
         return True
 
-    def _office(self) -> tuple:
-        text = self.office.text().strip()
-        if not text:
-            return None, None
-        try:
-            lat, lon = (float(x) for x in text.replace(';', ',').split(','))
-        except ValueError:
-            raise ValueError(self.tr('Office position: write latitude, longitude')) from None
-        return lat, lon
-
     def save(self) -> None:
         """Write the answers: settings and the first work schedule."""
-        lat, lon = self._office()
+        lat, lon = self.office.value()
         with db.transaction(self.conn):
             t = db.add_template(self.conn, 'Standard')
             db.replace_rules(self.conn, t, BaseWeek.to_rules(self.week.value()))
@@ -135,7 +119,7 @@ class FirstRunWizard(QWizard):
                                ('doc.language', self.doc_lang.currentData()),
                                ('user.first_name', self.first.text().strip()),
                                ('user.surname', self.surname.text().strip()),
-                               ('holidays.country', self.country.text().strip().upper() or None),
+                               ('holidays.country', self.country.code()),
                                ('office.lat', lat), ('office.lon', lon),
                                ('geolocation.enabled', self.use_location.isChecked() and lat is not None),
                                ('archive.root', self.archive.text().strip() or None),

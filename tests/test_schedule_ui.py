@@ -32,8 +32,8 @@ def test_schedule_dialog(qapp, monkeypatch):
     monkeypatch.setattr(QMessageBox, 'warning', lambda *a, **k: pytest.fail(f'warning: {a[2]}'))
     conn = new_db()
     d = sd.ScheduleDialog(conn)
-    assert d.base.item(0, 0).text() == '09:00-13:00, 14:00-18:00' and d.base.item(5, 0).text() == ''
-    d.base.item(4, 0).setText('9-13')  # a short Friday
+    assert d.base.days[0].value() == [('09:00', '13:00'), ('14:00', '18:00')] and d.base.days[5].value() == []
+    d.base.days[4].set_value([('09:00', '13:00')])  # a short Friday
     d.variations.append({'name': 'Late Thursday', 'weekdays': [3], 'intervals': [('10:00', '14:00'), ('14:00', '18:00')],
                          'is_base': False, 'scope': 'real', 'show': False, 'valid_from': dt.date(2026, 9, 17),
                          'valid_to': None})
@@ -49,9 +49,9 @@ def test_schedule_dialog(qapp, monkeypatch):
                                                                                               ('14:00', '18:00')]
     assert db.get_setting(conn, 'holidays.custom') == [{'date': '12-07', 'label': 'Patron saint'}]
     again = sd.ScheduleDialog(conn)  # reloads what was saved
-    assert again.base.item(4, 0).text() == '09:00-13:00' and again.variations[0]['name'] == 'Late Thursday'
+    assert again.base.days[4].value() == [('09:00', '13:00')] and again.variations[0]['name'] == 'Late Thursday'
     bad = sd.ScheduleDialog(conn)
-    bad.base.item(0, 0).setText('18-9')
+    bad.base.days[0].set_value([('18:00', '09:00')])
     with pytest.raises(ValueError, match='Monday'):
         bad.base.value()
 
@@ -73,11 +73,11 @@ def test_override_dialog(qapp):
     from clockedin.ui.schedule_dialog import OverrideDialog
     conn = new_db()
     o = OverrideDialog(conn, THU)
-    o.hours.setText('8-12')
+    o.hours.set_value([('08:00', '12:00')])
     o.accept()
     assert load_schedule(conn).standard(THU) == [('08:00', '12:00')]
     o = OverrideDialog(conn, THU)
-    assert o.hours.text() == '08:00-12:00'
+    assert o.hours.value() == [('08:00', '12:00')]
     o.remove()
     assert load_schedule(conn).standard(THU) == [('09:00', '13:00'), ('14:00', '18:00')]
 
@@ -88,9 +88,9 @@ def test_first_run_wizard(qapp):
     w = FirstRunWizard(conn)
     w.first.setText('Ada')
     w.surname.setText('LOVELACE')
-    w.week.item(4, 0).setText('9-14')
-    w.country.setText('fr')
-    w.office.setText('48.85, 2.35')
+    w.week.days[4].set_value([('09:00', '14:00')])
+    w.country.set_code('fr')
+    w.office.set_value(48.85, 2.35)
     w.use_location.setChecked(True)
     w.doc_lang.setCurrentIndex(w.doc_lang.findData('en'))
     w.save()
@@ -100,6 +100,21 @@ def test_first_run_wizard(qapp):
             db.get_setting(conn, 'office.lat'), db.get_setting(conn, 'geolocation.enabled'),
             db.get_setting(conn, 'doc.language')) == ('LOVELACE', 'FR', 48.85, True, 'en')
     w2 = FirstRunWizard(db.connect())
-    w2.office.setText('somewhere')
+    w2.office.set_value(48.85, None)  # half a position is no position
+    assert w2.office.value() == (None, None)
+
+
+def test_intervals_edit(qapp):
+    from clockedin.ui.widgets import IntervalsEdit
+    e = IntervalsEdit([('14:00', '18:00'), ('09:00', '13:00')])
+    assert e.value() == [('09:00', '13:00'), ('14:00', '18:00')]  # sorted
+    e.add_range()  # one hour after the last end, four hours long
+    assert e.value()[-1] == ('19:00', '23:00')
+    e.ranges[-1][2].set_value('')
+    with pytest.raises(ValueError, match='incomplete'):
+        e.value()
+    e.set_value([('09:00', '13:00'), ('12:00', '14:00')])
     with pytest.raises(ValueError):
-        w2._office()
+        e.value()  # overlap
+    e.set_value([])
+    assert e.value() == [] and e.empty.isVisibleTo(e)

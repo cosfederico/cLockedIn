@@ -7,6 +7,7 @@ from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPen
 from PySide6.QtWidgets import QSizePolicy, QWidget
 
 from clockedin.db import today
+from clockedin.ui import theme
 from clockedin.docs.build_docx import FULL_ABSENCE, schedule_intervals
 from clockedin.fmt import formats
 from clockedin.model import DAY, to_interval, to_min
@@ -87,7 +88,9 @@ class WeekView(QWidget):
             if info['kind'] != 'workday':
                 p.fillRect(col, QColor(128, 128, 128, 35))
             if d == self.selected:
-                p.fillRect(col, QColor(60, 120, 255, 35))
+                sel = theme.color('accent')
+                sel.setAlpha(28)
+                p.fillRect(col, sel)
             head = QRectF(col.left(), 2, col.width(), self.HEADER - 4)
             font = QFont(self.font())
             font.setBold(d == now)
