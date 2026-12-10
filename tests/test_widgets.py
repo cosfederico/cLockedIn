@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget  # noqa: E402
 
-from clockedin.ui.widgets import DateField, TimeEdit  # noqa: E402
+from clockedin.ui.widgets import DateField, TimeEdit, _shape  # noqa: E402
 
 
 @pytest.fixture(scope='module')
@@ -65,3 +65,25 @@ def test_keyboard_flow(qapp):
     QTest.keyClicks(d.edit, '2025')
     assert (t.value(), d.value()) == ('09:05', dt.date(2025, 1, 3))
     w.close()
+
+
+def test_time_typing_and_steps(qapp):
+    """The colon appears while typing; arrows move by 15 minutes (Shift: 1), landing on the grid first."""
+    for typed, shown in (('9', '09:'), ('1', '1'), ('18', '18:'), ('183', '18:3'), ('25', '02:5'), ('187', '18:07'),
+                         ('0630p', '06:30 PM')):
+        assert _shape(typed, twelve=True) == shown
+    t = TimeEdit('09:07')
+    t.step(1)
+    assert t.value() == '09:15'
+    t.step(-1)
+    t.step(-1)
+    assert t.value() == '08:45'
+    t.step(1, fine=True)
+    assert t.value() == '08:46'
+    t.set_value('23:50')
+    t.step(1)
+    assert t.value() == '00:00'
+    t.clear()
+    t.setFocus()
+    QTest.keyClicks(t, '930')
+    assert t.text() == '09:30' and t.value() == '09:30'

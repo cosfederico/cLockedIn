@@ -12,6 +12,7 @@ from clockedin.db import today
 from clockedin.docs import build_docx as b
 from clockedin.docs.labels import labels
 from clockedin.docs.report import month_row
+from clockedin.model import to_interval, total, union
 from clockedin.rules import Calendar, load_schedule
 
 
@@ -152,3 +153,43 @@ def integrity(conn) -> dict[str, list[str]]:
     unregistered = [str(p) for p in root.rglob('*') if p.is_file() and str(p.resolve()).lower() not in registered
                     and not p.name.startswith('.') and '_backup' not in p.parts] if root.is_dir() else []
     return {'missing': missing, 'changed': changed, 'unregistered': unregistered}
+
+
+@dataclass
+class YearInsights:
+    arrival: int | None  # average first start on worked days, minutes since midnight
+    departure: int | None  # average last end
+    worked_days: int
+    absence_days: dict  # day kind -> number of days (holiday, sick, ...)
+    leave_minutes: int  # partial leave (permessi) in the year
+    extra_by_activity: dict  # activity key (office, phone_call, ...) -> minutes of extra time
+    longest_day: tuple | None  # (date, minutes worked)
+
+
+def year_insights(conn, year: int) -> YearInsights:
+    """Figures for the year dashboard, counting days before today."""
+    now = today(conn)
+    first, last = dt.date(year, 1, 1), min(dt.date(year, 12, 31), now - dt.timedelta(days=1))
+    per_day: dict[str, list] = {}
+    for r in conn.execute("SELECT date, start, \"end\" FROM segment WHERE date BETWEEN ? AND ? AND \"end\" IS NOT NULL "
+                          "AND status IN ('confirmed', 'autofill_pending')", (first.isoformat(), last.isoformat())):
+        per_day.setdefault(r['date'], []).append(to_interval(r['start'], r['end']))
+    starts = [min(a for a, _ in ivs) for ivs in per_day.values()]
+    ends = [max(b for _, b in ivs) for ivs in per_day.values()]  # past midnight counts as late, not early
+    worked = {d: total(union(ivs)) for d, ivs in per_day.items()}
+    best = max(worked, key=worked.get, default=None)
+    longest = (dt.date.fromisoformat(best), worked[best]) if best else None
+    kinds = {r['kind']: r['n'] for r in conn.execute(
+        "SELECT kind, count(*) n FROM day WHERE date BETWEEN ? AND ? AND kind != 'workday' GROUP BY kind",
+        (first.isoformat(), last.isoformat()))}
+    leave = conn.execute('SELECT coalesce(sum(permessi_min), 0) FROM day WHERE date BETWEEN ? AND ?',
+                         (first.isoformat(), last.isoformat())).fetchone()[0]
+    extra: dict[str, int] = {}
+    key_of = {label: key for key, label in labels(conn)['activities'].items()}  # pieces carry document labels
+    if first <= last:
+        for p in extra_pieces(conn, first, last):
+            key = key_of.get(p.activity, p.activity)
+            extra[key] = extra.get(key, 0) + p.minutes
+    avg = lambda xs: round(sum(xs) / len(xs)) if xs else None  # noqa: E731
+    return YearInsights(avg(starts), avg(ends), len(starts), kinds, int(leave),
+                        dict(sorted(extra.items(), key=lambda kv: -kv[1])), longest)

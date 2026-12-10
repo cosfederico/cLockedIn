@@ -298,7 +298,19 @@ The look and the organisation follow familiar Office and Acrobat patterns (`cloc
   month in the timesheet). Word files are converted once with LibreOffice and cached; without LibreOffice a
   simplified reading of the text and tables is shown. *Preview* on a card that has no file yet shows a **draft**
   built from the current data, which can be saved to the archive from its tab.
-- **Structured inputs** (`widgets.py`): hours are time ranges of two `__:__` fields with add/remove buttons (week,
+- **One time field everywhere** (`widgets.TimeEdit`: dialogs, table cells, quick entry): a compact box showing
+  `18:30` (or `6:30 PM`); typing digits fills it in and the colon appears by itself (`1830`, `930`, `9`), Up/Down or
+  the wheel move it by 15 minutes (Shift: 1 minute), the clock button lists the day's times every half hour.
+- **Extra hours / interval dialog**: date and activity on top, *from → to* on one line with the duration, a roomy
+  note.
+- **Week view** (`calendar_view.py`): Ctrl+wheel zooms around the pointer, the wheel scrolls through the day, the grid
+  gets finer as you zoom (2 h, 1 h, 30 min, 15 min); each block shows its activity with an icon, the time, and as
+  much of the note as fits (cut with …); a line marks the current time.
+- **Hours report on the year page** (`home.py`, `charts.py`): below the month tiles, your usual arrival and
+  departure, days worked, longest day, holiday and sick days, leave hours; hours worked per month against the
+  contract, balance per month, extra hours by activity, the month-by-month table; *Export CSV* and *Save to
+  archive*. *Documents → Hours report* opens it.
+- **Structured inputs** (`widgets.py`): hours are time ranges of two time fields with add/remove buttons (week,
   variations, special schedule; *Copy Monday to Tuesday–Friday*), the holiday country is a list of countries by
   name, the office position is two coordinate fields with *Use current position*. No free text is parsed.
 - **Settings** as a category list (You, Documents, Appearance, Background, Chat analysis).

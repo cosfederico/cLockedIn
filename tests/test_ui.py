@@ -284,3 +284,22 @@ def test_archive_opens_as_one_tab(win):
     assert win.tabs.count() == n + 1 and a.tabs.currentIndex() == 2
     win.close_tab(win.tabs.indexOf(a))
     assert win.tabs.count() == n
+
+
+def test_week_zoom_and_scroll(win):
+    """Ctrl+wheel zooms around the pointer, the wheel scrolls within the day, the grid gets finer when zoomed."""
+    from clockedin.ui.calendar_view import _wrap
+    from PySide6.QtGui import QFont
+    win.resize(1200, 800)
+    win.show()
+    win.set_mode('week')
+    w = win.week
+    w.set_zoom(0)  # back to the whole day
+    assert w._pph() == w._fit_pph() and w._max_scroll() == 0
+    w.set_zoom(200, anchor_y=w._y(12 * 60))
+    assert abs(w._minute_at(w._y(12 * 60)) - 12 * 60) <= 1 and w._grid() == (30, 15)
+    w.scroll_to(30 * 60)  # past the end: clamped
+    assert w.scroll == w._max_scroll()
+    lines = _wrap('one two three four five six seven eight nine ten', QFont(), 60, 2)
+    assert len(lines) == 2 and lines[-1].endswith('…')
+    win.set_mode('table')

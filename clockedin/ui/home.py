@@ -9,7 +9,8 @@ import datetime as dt
 import html
 
 from PySide6.QtCore import QCoreApplication, Qt, Signal
-from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QPushButton,
+from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QMessageBox,
+                               QPushButton,
                                QScrollArea, QSizePolicy, QSplitter, QTableWidget, QTableWidgetItem, QToolButton, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
 
@@ -141,7 +142,7 @@ class HomePage(QWidget):
         self.body = QVBoxLayout(self.content)
         self.body.setContentsMargins(32, 24, 32, 32)
         self.body.setSpacing(14)
-        scroll = QScrollArea()
+        self.scroll = scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.NoFrame)
         scroll.setWidget(self.content)
@@ -257,10 +258,7 @@ class HomePage(QWidget):
             self.body.addWidget(label(tr('No documents yet: open a month and generate its sheets.'), 'Muted'))
 
     def _year(self, year: int):
-        head = self._header(str(year), tr('Choose a month to see and make its documents.'))
-        report = QPushButton(theme.icon('report', 'text', 20), tr('Hours report'))
-        report.clicked.connect(lambda: self.main.show_report(year))
-        head.addWidget(report)
+        self._header(str(year), tr('Choose a month to see and make its documents.'))
         start = self._tracked_from()
         months = {m.month: m for m in index.overview(self.conn, year) if (year, m.month) >= start}
         total = None
@@ -279,6 +277,141 @@ class HomePage(QWidget):
         for m in range(1, 13):
             grid.addWidget(self._tile(year, m, months.get(m)), (m - 1) // 4, (m - 1) % 4)
         self.body.addLayout(grid)
+        self._report(year, [months[m] for m in sorted(months) if months[m].row], total)
+
+    def _report(self, year: int, months: list, total):
+        """The hours report as a dashboard: how the year went, month by month, and where the extra time went."""
+        from clockedin.ui.charts import BarChart, HBarChart
+        head = QHBoxLayout()
+        self.report_title = label(tr('Hours report'), 'H1')
+        head.addWidget(self.report_title)
+        head.addStretch()
+        for icon, text, slot in (('download', tr('Export CSV…'), lambda: self._export_csv(year, months, total)),
+                                 ('save', tr('Save to archive'), lambda: self._save_report(year))):
+            b = QPushButton(theme.icon(icon, 'text', 18), text)
+            b.clicked.connect(slot)
+            head.addWidget(b)
+        self.body.addSpacing(8)
+        self.body.addLayout(head)
+        if not months:
+            self.body.addWidget(label(tr('Nothing recorded yet.'), 'Muted'))
+            return
+        ins = index.year_insights(self.conn, year)
+        fm = formats(self.conn)
+        card, lay = self._card()
+        lay.addWidget(label(tr('Your working days'), 'H2'))
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        for value, caption in ((fm.t(ins.arrival % (24 * 60)) if ins.arrival is not None else '–', tr('Usual arrival')),
+                               (fm.t(ins.departure % (24 * 60)) if ins.departure is not None else '–',
+                                tr('Usual departure')),
+                               (str(ins.worked_days), tr('Days worked')),
+                               (fmt_hours(ins.longest_day[1]) if ins.longest_day else '–',
+                                tr('Longest day') + (f' ({fm.d_short(ins.longest_day[0])})' if ins.longest_day else '')),
+                               (str(ins.absence_days.get('ferie', 0)), tr('Holiday days')),
+                               (str(ins.absence_days.get('malattia', 0)), tr('Sick days')),
+                               (fmt_hours(ins.leave_minutes), tr('Leave hours'))):
+            row.addWidget(stat(value, caption))
+        row.addStretch()
+        lay.addLayout(row)
+        self.body.addWidget(card)
+        names = [month_name(m.month)[:3] for m in months]
+        grid = QGridLayout()
+        grid.setSpacing(12)
+        card, lay = self._card()
+        lay.addWidget(label(tr('Hours worked per month'), 'H2'))
+        hours = BarChart()
+        hours.set_data(names, [m.row.lavorate for m in months], markers=[m.row.contratto for m in months],
+                       legend=[(tr('Worked'), 'bar', 'chart_a'), (tr('Contract'), 'line', 'text')],
+                       tips=[f'{month_name(m.month)}: {tr("Worked")} {fmt_hours(m.row.lavorate)} · '
+                             f'{tr("Contract")} {fmt_hours(m.row.contratto)}' for m in months])
+        lay.addWidget(hours)
+        grid.addWidget(card, 0, 0)
+        card, lay = self._card()
+        lay.addWidget(label(tr('Balance per month'), 'H2'))
+        balance = BarChart()
+        balance.set_data(names, [m.row.netto for m in months], signed=True,
+                         legend=[(tr('Above contract'), 'bar', 'chart_a'), (tr('Below contract'), 'bar', 'chart_b')],
+                         tips=[f'{month_name(m.month)}: {fmt_hours(m.row.netto, signed=True)}' for m in months])
+        lay.addWidget(balance)
+        grid.addWidget(card, 0, 1)
+        card, lay = self._card()
+        lay.addWidget(label(tr('Extra hours by activity'), 'H2'))
+        if ins.extra_by_activity:
+            bars = HBarChart()
+            from clockedin.ui.dialogs import ACTIVITIES
+            bars.set_data([(tr(ACTIVITIES.get(k, k)), v) for k, v in ins.extra_by_activity.items()])
+            lay.addWidget(bars)
+        else:
+            lay.addWidget(label(tr('No extra time this year.'), 'Muted'))
+        lay.addStretch()
+        grid.addWidget(card, 1, 0)
+        card, lay = self._card()
+        lay.addWidget(label(tr('Month by month'), 'H2'))
+        lay.addWidget(self._report_table(months, total))
+        grid.addWidget(card, 1, 1)
+        grid.setColumnStretch(0, 1)
+        grid.setColumnStretch(1, 1)
+        self.body.addLayout(grid)
+
+    def _report_table(self, months: list, total) -> QTableWidget:
+        headers = [tr('Month'), tr('Contract'), tr('Worked'), tr('Leave'), tr('Extra'), tr('Balance')]
+        rows = [(month_name(m.month) + (f' ({tr("to")} {formats(self.conn).d_short(m.row.to_date)})'
+                                        if m.row.to_date else ''), m.row) for m in months] + [(tr('Total'), total)]
+        t = QTableWidget(len(rows), len(headers))
+        t.setHorizontalHeaderLabels(headers)
+        t.verticalHeader().hide()
+        t.setEditTriggers(QAbstractItemView.NoEditTriggers)
+        t.setShowGrid(False)
+        t.setAlternatingRowColors(True)
+        bold = t.font()
+        bold.setBold(True)
+        for i, (name, r) in enumerate(rows):
+            for j, text in enumerate((name, fmt_hours(r.contratto), fmt_hours(r.lavorate), fmt_hours(r.permessi),
+                                      fmt_hours(r.extra, signed=True), fmt_hours(r.netto, signed=True))):
+                item = QTableWidgetItem(text)
+                item.setTextAlignment((Qt.AlignLeft if j == 0 else Qt.AlignRight) | Qt.AlignVCenter)
+                if i == len(rows) - 1:
+                    item.setFont(bold)
+                t.setItem(i, j, item)
+        t.resizeColumnsToContents()
+        t.horizontalHeader().setStretchLastSection(True)
+        t.setFixedHeight(t.horizontalHeader().height() + sum(t.rowHeight(r) for r in range(t.rowCount())) + 4)
+        return t
+
+    def _save_report(self, year: int):
+        try:
+            path = store.export_report(self.conn, year)
+        except (OSError, ValueError) as e:
+            QMessageBox.warning(self, tr('Hours report'), tr_error(e))
+            return
+        self.main.statusBar().showMessage(tr('Saved in the archive: ') + str(path), 8000)
+        self.main.documents_changed()
+
+    def _export_csv(self, year: int, months: list, total):
+        import csv
+        from pathlib import Path
+        from PySide6.QtWidgets import QFileDialog
+        folder = get_setting(self.conn, 'export.last_dir') or str(Path.home() / 'Documents')
+        path, _ = QFileDialog.getSaveFileName(self, tr('Export CSV…'), str(Path(folder) / f'hours_{year}.csv'),
+                                              'CSV (*.csv)')
+        if not path:
+            return
+        with open(path, 'w', newline='', encoding='utf-8-sig') as f:
+            w = csv.writer(f, delimiter=';')
+            w.writerow(['month', 'contract_min', 'worked_min', 'leave_min', 'extra_min', 'balance_min'])
+            for m in months:
+                r = m.row
+                w.writerow([f'{year}-{m.month:02d}', r.contratto, r.lavorate, r.permessi, r.extra, r.netto])
+            w.writerow(['total', total.contratto, total.lavorate, total.permessi, total.extra, total.netto])
+
+    def scroll_to_report(self):
+        title = getattr(self, 'report_title', None)
+        if title is not None and title.parent() is not None:
+            self.body.activate()  # the page was just rebuilt: lay it out before measuring
+            self.content.adjustSize()
+            bar = self.scroll.verticalScrollBar()
+            bar.setValue(min(bar.maximum(), title.mapTo(self.content, title.rect().topLeft()).y() - 16))
 
     def _tile(self, year: int, m: int, info) -> Tile:
         tile = Tile()

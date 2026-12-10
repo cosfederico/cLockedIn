@@ -5,8 +5,8 @@ from pathlib import Path
 from PySide6.QtCore import QDate, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
-                               QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
-                               QPushButton, QSpinBox, QStackedWidget, QTableWidget, QTableWidgetItem, QTextBrowser,
+                               QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
+                               QPlainTextEdit, QPushButton, QSpinBox, QStackedWidget, QTableWidget, QTableWidgetItem,
                                QVBoxLayout, QWidget)
 
 from clockedin.i18n import N_
@@ -14,9 +14,8 @@ from clockedin import day_edit as de
 from clockedin.archive import store
 from clockedin.db import get_setting, set_setting, today
 from clockedin.docs.build_docx import PAGE_SIZES_CM
-from clockedin.docs.labels import LANGUAGES, labels
+from clockedin.docs.labels import LANGUAGES
 from clockedin.docs.pdf import PdfUnavailable, find_soffice
-from clockedin.docs.report import to_markdown, year_report
 from clockedin.importers import legacy_import as li
 from clockedin.fmt import DATE_FORMATS, Formats, formats
 from clockedin.i18n import APP_LANGUAGES
@@ -26,6 +25,8 @@ from clockedin.ui.translator import tr_error
 
 ACTIVITIES = {'office': N_('Office'), 'remote': N_('Remote'), 'phone_call': N_('Phone call'),
               'in_person_meeting': N_('In-person meeting'), 'online_meeting': N_('Online meeting')}
+ACTIVITY_ICONS = {'office': 'work', 'remote': 'home', 'phone_call': 'phone', 'in_person_meeting': 'people',
+                  'online_meeting': 'video'}
 
 
 def time_field(conn, text: str = '') -> TimeEdit:
@@ -50,13 +51,14 @@ def _buttons(dialog: QDialog, ok_text: str | None = None) -> QDialogButtonBox:
 
 
 class SegmentDialog(QDialog):
-    """Add extra hours (plan §7.2) or edit an existing segment."""
+    """Add extra hours (plan §7.2) or edit an existing segment.
+    Layout: date and activity on top, then from → to on one line, then a roomy note."""
 
     def __init__(self, conn, schedule, calendar, date: dt.date, segment=None, parent=None):
         super().__init__(parent)
+        from clockedin.ui import theme
         self.conn, self.schedule, self.calendar, self.segment = conn, schedule, calendar, segment
         self.setWindowTitle(self.tr('Edit interval') if segment else self.tr('Add extra hours'))
-        form = QFormLayout(self)
         self.date = date_field(conn, date)
         self.date.setMaximumDate(qdate(today(conn)))
         self.date.setEnabled(segment is None)
@@ -64,27 +66,58 @@ class SegmentDialog(QDialog):
         self.end = time_field(conn, (segment['end'] or '') if segment else '')
         self.activity = QComboBox()
         for key, label in ACTIVITIES.items():
-            self.activity.addItem(self.tr(label), key)
+            self.activity.addItem(theme.icon(ACTIVITY_ICONS[key], 'muted'), self.tr(label), key)
         if segment:
             self.activity.setCurrentIndex(max(0, self.activity.findData(segment['activity'])))
-        self.note = QLineEdit((segment['note'] or '') if segment else '')
+        self.note = QPlainTextEdit((segment['note'] or '') if segment else '')
+        self.note.setPlaceholderText(self.tr('What was it? (optional)'))
+        self.note.setMinimumHeight(90)
+        self.note.setTabChangesFocus(True)
         self.private = QCheckBox(self.tr('Private note (left out of the employer document)'))
         self.private.setChecked(bool(segment['note_private']) if segment else False)
         self.preview = QLabel()
-        form.addRow(self.tr('Date'), self.date)
-        form.addRow(self.tr('From'), self.start)
-        form.addRow(self.tr('To'), self.end)
-        form.addRow(self.tr('Activity'), self.activity)
-        form.addRow(self.tr('Note'), self.note)
-        form.addRow('', self.private)
+        self.duration = QLabel()
+        self.duration.setObjectName('Muted')
+
+        def caption(text):
+            lab = QLabel(text)
+            lab.setObjectName('StatLabel')
+            return lab
+        grid = QGridLayout()
+        grid.setHorizontalSpacing(12)
+        grid.setVerticalSpacing(4)
+        grid.addWidget(caption(self.tr('Date')), 0, 0)
+        grid.addWidget(caption(self.tr('Activity')), 0, 1)
+        grid.addWidget(self.date, 1, 0)
+        grid.addWidget(self.activity, 1, 1)
+        grid.addWidget(caption(self.tr('Time')), 2, 0, 1, 2)
+        times = QHBoxLayout()
+        arrow = QLabel()
+        arrow.setPixmap(theme.icon('arrow', 'muted', 18).pixmap(18, 18))
+        for w in (self.start, arrow, self.end, self.duration):
+            times.addWidget(w)
+        times.addStretch()
+        grid.addLayout(times, 3, 0, 1, 2)
+        grid.addWidget(caption(self.tr('Note')), 4, 0, 1, 2)
+        grid.addWidget(self.note, 5, 0, 1, 2)
+        grid.addWidget(self.private, 6, 0, 1, 2)
+        grid.setColumnStretch(1, 1)
+        lay = QVBoxLayout(self)
+        lay.setSpacing(10)
+        lay.addLayout(grid)
+        info = QHBoxLayout()
+        info.addWidget(caption(self.tr('Day extra')))
+        info.addWidget(self.preview)
+        info.addStretch()
         if segment:
-            form.addRow(self.tr('Source'), QLabel(f"{segment['source']} · {segment['status']}"))
-        form.addRow(self.tr('Day extra'), self.preview)
-        form.addRow(_buttons(self))
+            info.addWidget(caption(f"{segment['source']} · {segment['status']}"))
+        lay.addLayout(info)
+        lay.addWidget(_buttons(self))
         for w in (self.start, self.end):
             w.textChanged.connect(self._update_preview)
         self.date.dateChanged.connect(self._update_preview)
         self._update_preview()
+        self.resize(460, 0)
 
     def _update_preview(self):
         try:
@@ -94,16 +127,22 @@ class SegmentDialog(QDialog):
             self.preview.setText(f'{fmt_hours(before, signed=True)} → {fmt_hours(after, signed=True)}')
         except ValueError:
             self.preview.setText('–')
+        try:
+            a, b = self.start.value(), self.end.value()
+            minutes = (de.to_min(b) - de.to_min(a)) % (24 * 60) if a and b else 0
+            self.duration.setText(f'= {fmt_hours(minutes)} h' if minutes else '')
+        except ValueError:
+            self.duration.setText('')
 
     def accept(self):
         try:
             start, end = self.start.value(), self.end.value()
             if self.segment:
                 de.edit_segment(self.conn, self.segment['id'], start, end or None,
-                                self.activity.currentData(), self.note.text(), self.private.isChecked())
+                                self.activity.currentData(), self.note.toPlainText().strip(), self.private.isChecked())
             else:
                 de.add_extra(self.conn, self.date.value(), start, end, self.activity.currentData(),
-                             self.note.text(), self.private.isChecked(), today(self.conn))
+                             self.note.toPlainText().strip(), self.private.isChecked(), today(self.conn))
         except ValueError as e:  # EditError, or an impossible time in a field
             QMessageBox.warning(self, self.windowTitle(), tr_error(e))
             return
@@ -538,30 +577,3 @@ class SettingsDialog(QDialog):
             except Exception as e:  # no credential store: say so, never fall back to plain text
                 QMessageBox.warning(self, self.windowTitle(), self.tr('The API key could not be stored: ') + tr_error(e))
         super().accept()
-
-
-class ReportDialog(QDialog):
-    """Yearly hours report (plan §6.5), with export to the archive."""
-
-    def __init__(self, conn, year: int, parent=None):
-        super().__init__(parent)
-        self.conn, self.year = conn, year
-        self.setWindowTitle(self.tr('Hours report') + f' {year}')
-        lay = QVBoxLayout(self)
-        view = QTextBrowser()
-        view.setMarkdown(to_markdown(year_report(conn, year), formats(conn), labels(conn)))
-        lay.addWidget(view)
-        buttons = QDialogButtonBox(QDialogButtonBox.Close)
-        save = buttons.addButton(self.tr('Save to archive'), QDialogButtonBox.ActionRole)
-        save.clicked.connect(self._save)
-        buttons.rejected.connect(self.reject)
-        lay.addWidget(buttons)
-        self.resize(640, 480)
-
-    def _save(self):
-        try:
-            path = store.export_report(self.conn, self.year)
-        except (OSError, ValueError) as e:
-            QMessageBox.warning(self, self.windowTitle(), tr_error(e))
-            return
-        QMessageBox.information(self, self.windowTitle(), self.tr('Saved:') + f'\n{path}')

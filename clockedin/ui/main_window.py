@@ -3,7 +3,7 @@ week, with the day panel) and closable previews; month totals in the status bar.
 import datetime as dt
 from pathlib import Path
 
-from PySide6.QtCore import QSize, Qt, QUrl, Signal
+from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence
 from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout,
                                QHeaderView, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter,
@@ -29,7 +29,7 @@ from clockedin.ui.ribbon import Ribbon
 from clockedin.ui.day_panel import DayPanel
 from clockedin.ui.review import EvidenceImportDialog, ReviewDialog
 from clockedin.ui.dialogs import (AbsenceDialog, AutofillDialog, ExportDialog, ImportDialog, LunchDialog,
-                                  ReportDialog, SegmentDialog, SettingsDialog)
+                                  SegmentDialog, SettingsDialog)
 from clockedin.ui.month_model import PLACE_COL, PLACES, SLOT_COLS, MonthModel, tr
 from clockedin.ui.widgets import TimeEdit, fit_columns
 from clockedin.ui.translator import tr_error
@@ -669,8 +669,10 @@ class MainWindow(QMainWindow):
             self.documents_changed()
 
     def show_report(self, year: int | None = None):
-        ReportDialog(self.conn, year or self.model.year, parent=self).exec()
-        self.documents_changed()
+        """The hours report lives on the year's page in Home, below the months."""
+        self.home.select(('year', year or self.model.year))
+        self.show_home()
+        QTimer.singleShot(0, self.home.scroll_to_report)
 
     def import_legacy(self):
         from clockedin.ui.mapping_dialog import load_timesheets

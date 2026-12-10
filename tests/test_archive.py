@@ -157,3 +157,15 @@ def test_archive_window(ctx, tmp_path, monkeypatch):
     assert sd.table.rowCount() == 1
     sd.go(sd.table.model().index(0, 0))
     assert main.selected == [D]
+
+
+def test_year_insights(ctx, monkeypatch):
+    """The year dashboard: usual arrival and departure, longest day, extra time by activity (keys, not labels)."""
+    monkeypatch.setattr(index, 'today', lambda conn=None: NOW)
+    conn, s, cal = ctx
+    de.add_extra(conn, D, '09:00', '19:00', 'office', '', False, NOW)
+    de.add_extra(conn, D + dt.timedelta(days=1), '08:00', '17:00', 'phone_call', '', False, NOW)
+    ins = index.year_insights(conn, D.year)
+    assert ins.worked_days == 2 and ins.arrival == 8 * 60 + 30 and ins.departure == 18 * 60
+    assert ins.longest_day == (D, 600)
+    assert set(ins.extra_by_activity) <= {'office', 'phone_call'} and ins.extra_by_activity

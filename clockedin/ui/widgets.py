@@ -1,49 +1,173 @@
 """Input widgets: masked time field (__:__) and date field (__/__/____ + calendar button)."""
 import datetime as dt
+import re
 
 from PySide6.QtCore import QDate, QSize, Qt, QTimer, Signal
 from PySide6.QtWidgets import (QCalendarWidget, QComboBox, QDateEdit, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel,
                                QLineEdit, QMenu, QPushButton, QToolButton, QWidget, QWidgetAction)
 
 
+_TIME = re.compile(r'^\s*(\d{1,2})(?::?(\d{0,2}))?\s*([ap])?\.?\s*m?\.?\s*$', re.I)
+
+
+def _shape(raw: str, twelve: bool) -> str:
+    """Typing aid: digits become HH:MM as they are typed. '9' -> '09:', '18' -> '18:', '183' -> '18:3',
+    '25' -> '02:5' (no hour 25), '18:7' -> '18:07'. In 12-hour mode a trailing a/p becomes AM/PM."""
+    digits = ''.join(c for c in raw if c.isdigit())[:4]
+    letter = next((c.upper() for c in reversed(raw) if c.lower() in 'ap'), '') if twelve else ''
+    if not digits:
+        return ''
+    if digits[0] in '3456789':
+        hours, rest = digits[0], digits[1:]
+    elif len(digits) >= 2:
+        hours, rest = (digits[:2], digits[2:]) if int(digits[:2]) <= 23 else (digits[0], digits[1:])
+    else:
+        return digits  # '0', '1' or '2': the hour may go on
+    if rest and rest[0] in '6789':
+        rest = '0' + rest
+    out = f'{int(hours):02d}:{rest[:2]}'
+    return out + (f' {letter}M' if letter and len(rest) >= 2 else '')
+
+
 class TimeEdit(QLineEdit):
-    """Time with the separators already there: digits only. 24 h: '1830' -> 18:30, '18' -> 18:00, '9' -> 09:00.
-    12 h (AM/PM): '0630p' -> 06:30 PM; without A/P the hour is read as 24 h."""
+    """The time field used everywhere (dialogs, table cells, quick entry): a compact box showing 18:30 (or 6:30 PM).
+
+    - typing digits fills it in: 1830 -> 18:30, 9 -> 09:00, 18 -> 18:00 (the colon appears by itself);
+    - Up/Down (or the mouse wheel) move it by 15 minutes, with Shift by 1 minute; an empty field starts from now;
+    - the clock button lists the times of the day every half hour.
+    value() is always 'HH:MM' (24 h) or '' and raises ValueError for an impossible time."""
+    STEPS = (15, 1)
 
     def __init__(self, text: str = '', parent=None, twelve: bool = False, select_on_focus: bool = True):
         super().__init__(parent)
+        from clockedin.ui import theme
         self.twelve, self.select_on_focus = twelve, select_on_focus
-        self.setInputMask('00:00 >AA;_' if twelve else '00:00;_')
-        self.setMaximumWidth(110 if twelve else 90)
+        self.setPlaceholderText('--:--' + (' --' if twelve else ''))
         self.setAlignment(Qt.AlignCenter)
+        self.setMaxLength(8)
+        self.picker = self.addAction(theme.icon('clock', 'muted'), QLineEdit.TrailingPosition)
+        self.picker.setToolTip(self.tr('Choose a time'))
+        self.picker.triggered.connect(self._open_list)
+        self.textEdited.connect(self._typed)
+        self.editingFinished.connect(self._tidy)
+        self._last = ''
         self.set_value(text)
+
+    def sizeHint(self):
+        hint = super().sizeHint()
+        width = self.fontMetrics().horizontalAdvance('00:00 PM' if self.twelve else '00:00') + 52
+        return QSize(width, hint.height())
+
+    def minimumSizeHint(self):
+        return self.sizeHint()
+
+    # --- typing ------------------------------------------------------------------------------------------
+    def _typed(self, text: str):
+        growing = len(text) > len(self._last)
+        self._last = text
+        if growing and self.cursorPosition() == len(text):  # only while typing forward; backspace stays free
+            shaped = _shape(text, self.twelve)
+            if shaped != text:
+                self.setText(shaped)
+                self._last = shaped
+
+    def _tidy(self):
+        try:
+            self.set_value(self.value())
+        except ValueError:
+            pass  # left as typed: value() reports it where the field is used
 
     def set_value(self, text: str | None) -> None:
         if not text:
             self.setText('')
-        elif self.twelve:
-            h, m = map(int, text.split(':'))
-            self.setText(f'{h % 12 or 12:02d}{m:02d}{"AM" if h < 12 else "PM"}')
         else:
-            self.setText(text.replace(':', ''))
+            h, m = map(int, text.split(':'))
+            self.setText(f'{h % 12 or 12:02d}:{m:02d} {"AM" if h < 12 else "PM"}' if self.twelve else f'{h:02d}:{m:02d}')
+        self._last = self.text()
 
     def value(self) -> str:
         """'HH:MM' (24 h), '' when empty. Raises ValueError for an incomplete or impossible time."""
-        main, _, suffix = self.text().partition(' ')
-        hh, _, mm = main.partition(':')
-        hh, mm, suffix = hh.strip(), mm.strip(), suffix.strip().upper()[:1]
-        if not hh and not mm:
+        text = self.text().strip()
+        if not text:
             return ''
-        if not hh:
-            raise ValueError(f'incomplete time: {self.displayText()}')
-        h, m = int(hh), int(mm.ljust(2, '0')) if mm else 0
+        m = _TIME.match(text)
+        if not m:
+            raise ValueError(f'not a time: {text}')
+        hh, mm, suffix = m.group(1), m.group(2) or '', (m.group(3) or '').upper()
+        digits = ''.join(c for c in text if c.isdigit())
+        if ':' not in text and len(digits) in (3, 4):  # 930 -> 9:30, 1830 -> 18:30
+            hh, mm = digits[:-2], digits[-2:]
+        h, minutes = int(hh), int(mm.ljust(2, '0')) if mm else 0
         if suffix:
-            if suffix not in 'AP' or not 1 <= h <= 12:
-                raise ValueError(f'not a time: {self.displayText()}')
+            if not 1 <= h <= 12:
+                raise ValueError(f'not a time: {text}')
             h = h % 12 + (12 if suffix == 'P' else 0)
-        if h > 23 or m > 59:
-            raise ValueError(f'not a time: {self.displayText()}')
-        return f'{h:02d}:{m:02d}'
+        if h > 23 or minutes > 59:
+            raise ValueError(f'not a time: {text}')
+        return f'{h:02d}:{minutes:02d}'
+
+    # --- stepping and the list ------------------------------------------------------------------------------
+    def _minutes(self) -> int:
+        try:
+            v = self.value()
+        except ValueError:
+            v = ''
+        if v:
+            return int(v[:2]) * 60 + int(v[3:])
+        now = dt.datetime.now()
+        return now.hour * 60 + now.minute // 5 * 5
+
+    def step(self, direction: int, fine: bool = False):
+        size = self.STEPS[1] if fine else self.STEPS[0]
+        current = self._minutes()  # off the grid, the first step lands on it
+        target = ((current // size + 1) if direction > 0 else (current - 1) // size) * size % (24 * 60)
+        self.set_value(f'{target // 60:02d}:{target % 60:02d}')
+        self.textEdited.emit(self.text())
+
+    def keyPressEvent(self, event):
+        if event.key() in (Qt.Key_Up, Qt.Key_Down):
+            self.step(1 if event.key() == Qt.Key_Up else -1, bool(event.modifiers() & Qt.ShiftModifier))
+            return
+        super().keyPressEvent(event)
+
+    def wheelEvent(self, event):
+        if self.hasFocus():
+            self.step(1 if event.angleDelta().y() > 0 else -1, bool(event.modifiers() & Qt.ShiftModifier))
+            event.accept()
+        else:
+            super().wheelEvent(event)
+
+    def _open_list(self):
+        from PySide6.QtWidgets import QListWidget, QListWidgetItem
+        menu = QMenu(self)
+        menu.setObjectName('TimeList')
+        lst = QListWidget()
+        lst.setFrameShape(QFrame.NoFrame)
+        current, nearest = self._minutes(), None
+        for m in range(0, 24 * 60, 30):
+            text = f'{m // 60:02d}:{m % 60:02d}'
+            item = QListWidgetItem(f'{(m // 60) % 12 or 12}:{m % 60:02d} {"AM" if m < 720 else "PM"}' if self.twelve
+                                   else text)
+            item.setData(Qt.UserRole, text)
+            item.setTextAlignment(Qt.AlignCenter)
+            lst.addItem(item)
+            if nearest is None or abs(m - current) < abs(nearest[0] - current):
+                nearest = (m, item)
+        lst.setFixedSize(max(self.width(), 110), 260)
+        lst.setCurrentItem(nearest[1])
+        lst.scrollToItem(nearest[1], QListWidget.PositionAtCenter)
+
+        def pick(item):
+            self.set_value(item.data(Qt.UserRole))
+            self.textEdited.emit(self.text())
+            self.editingFinished.emit()
+            menu.close()
+        lst.itemClicked.connect(pick)
+        lst.itemActivated.connect(pick)
+        action = QWidgetAction(menu)
+        action.setDefaultWidget(lst)
+        menu.addAction(action)
+        menu.exec(self.mapToGlobal(self.rect().bottomLeft()))
 
     def focusInEvent(self, event):
         super().focusInEvent(event)

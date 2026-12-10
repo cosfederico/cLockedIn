@@ -13,12 +13,14 @@ LIGHT = dict(canvas='#F4F2EE', surface='#FFFFFF', alt='#F8F9FA', hover='#EEF3F8'
              border='#E0DFDC', strong='#B9B9B9', text='#191919', muted='#5E5E5E', faint='#8C8C8C',
              accent='#0A66C2', accent_hover='#004182', accent_text='#FFFFFF', accent_soft='#E8F1FB',
              selection='#CFE3F8', warn='#915907', warn_soft='#FCF1DC', bad='#CC1016', bad_soft='#FDECEC',
-             good='#057642', good_soft='#E3F3EA', shadow='#00000026', page='#E9E7E3')
+             good='#057642', good_soft='#E3F3EA', shadow='#00000026', page='#E9E7E3',
+             chart_a='#0A66C2', chart_b='#D9730D')
 DARK = dict(canvas='#000000', surface='#1B1F23', alt='#15181B', hover='#262C32', pressed='#2F363D',
             border='#2E353D', strong='#46505B', text='#E9EAEB', muted='#A7AEB5', faint='#6F7780',
             accent='#71B7FB', accent_hover='#A8D4FF', accent_text='#000000', accent_soft='#13263A',
             selection='#1E3D5C', warn='#F5C75D', warn_soft='#33280F', bad='#F3848B', bad_soft='#3A1A1D',
-            good='#7FC79A', good_soft='#14301F', shadow='#000000AA', page='#0B0D0F')
+            good='#7FC79A', good_soft='#14301F', shadow='#000000AA', page='#0B0D0F',
+            chart_a='#4A9FF0', chart_b='#D27A1E')
 
 ICONS = dict(home='E80F', calendar='E787', clock='E823', add='E710', delete='E74D', edit='E70F', save='E74E',
              save_as='E792', download='E896', folder='E8B7', open_file='E8E5', document='E8A5', pdf='EA90',
@@ -28,7 +30,7 @@ ICONS = dict(home='E80F', calendar='E787', clock='E823', add='E710', delete='E74
              info='E946', close='E711', print='E749', zoom_in='E8A3', zoom_out='E71F', fit='E9A6', more='E712',
              share='E72D', cup='EC32', report='E9F9', archive='E7B8', schedule='EE93', open_ext='E8A7',
              power='E7E8', library='E8F1', copy='E8C8', chart='E9D2', review='F0E3', checklist='EADF',
-             cloud='E753', person='E77B', sync='E895', clear='E894', mark='E7C1', sun='E706', moon='E708')
+             cloud='E753', person='E77B', sync='E895', clear='E894', mark='E7C1', sun='E706', moon='E708', work='E821', people='E716', video='E714', arrow='E72A')
 
 _tokens = dict(LIGHT)
 _mode = 'light'

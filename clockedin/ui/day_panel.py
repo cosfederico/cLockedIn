@@ -15,8 +15,8 @@ from clockedin.model import DAY, to_interval, to_min
 from clockedin.ui.dialogs import ACTIVITIES, SegmentDialog
 from clockedin.ui.month_model import weekday
 
-ACTIVITY_COLORS = {'office': QColor(70, 130, 180), 'remote': QColor(60, 160, 110), 'phone_call': QColor(220, 140, 40),
-                   'in_person_meeting': QColor(150, 90, 170), 'online_meeting': QColor(200, 80, 120)}
+ACTIVITY_COLORS = {'office': QColor('#2F6FDE'), 'remote': QColor('#0F9D8A'), 'phone_call': QColor('#E07B12'),
+                   'in_person_meeting': QColor('#7B4FD6'), 'online_meeting': QColor('#D6457E')}
 
 
 class TimelineBar(QWidget):
