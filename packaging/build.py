@@ -9,7 +9,6 @@ import os
 import shutil
 import subprocess
 import sys
-import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -18,18 +17,33 @@ _KEEP = []
 
 
 def version() -> str:
-    return tomllib.loads((ROOT / 'pyproject.toml').read_text(encoding='utf-8'))['project']['version']
+    sys.path.insert(0, str(ROOT))
+    from clockedin import __version__
+    return __version__
 
 
 def icon(path: Path) -> Path:
-    """The app's tray icon, saved as .ico for the executable and the installer."""
+    """The app icon as a multi-size .ico (16 to 256 px, each drawn at its size) for the executable and installer."""
+    import struct
     os.environ.setdefault('QT_QPA_PLATFORM', 'offscreen')
+    from PySide6.QtCore import QBuffer, QIODevice
     from PySide6.QtWidgets import QApplication
-    from clockedin.ui.tray import app_icon
+    from clockedin.ui.tray import draw_icon
     _KEEP.append(QApplication.instance() or QApplication([]))  # QPixmap needs a live application object
+    images = []
+    for size in (16, 20, 24, 32, 40, 48, 64, 128, 256):
+        buf = QBuffer()
+        buf.open(QIODevice.WriteOnly)
+        draw_icon(size).save(buf, 'PNG')
+        images.append((size, bytes(buf.data())))
+    header = struct.pack('<HHH', 0, 1, len(images))  # ICO with PNG entries (Windows Vista and later)
+    offset, entries, blobs = 6 + 16 * len(images), b'', b''
+    for size, data in images:
+        entries += struct.pack('<BBBBHHII', size % 256, size % 256, 0, 0, 1, 32, len(data), offset)
+        blobs += data
+        offset += len(data)
     path.parent.mkdir(parents=True, exist_ok=True)
-    if not app_icon().pixmap(256, 256).save(str(path), 'ICO'):
-        raise SystemExit('could not write the icon')
+    path.write_bytes(header + entries + blobs)
     return path
 
 
@@ -40,6 +54,7 @@ def pyinstaller(ico: Path) -> Path:
             '--specpath', str(BUILD),
             '--add-data', f'{ROOT / "clockedin" / "translations"}{sep}clockedin/translations',
             '--add-data', f'{ROOT / "clockedin" / "agent" / "prompt.txt"}{sep}clockedin/agent',
+            '--add-data', f'{ROOT / "CHANGELOG.md"}{sep}clockedin',  # shown in About
             '--collect-submodules', 'holidays',  # countries are imported by name at run time
             '--collect-data', 'docx', '--collect-data', 'tzdata',
             '--collect-submodules', 'winrt', '--collect-submodules', 'keyring',

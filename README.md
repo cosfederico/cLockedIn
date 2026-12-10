@@ -27,11 +27,18 @@ all settings. No personal data is shipped or stored in this repository.
 
 ## Install
 
-Download `cLockedIn-<version>-setup.exe` and run it: it installs for the current user only (no administrator
-rights) in `%LOCALAPPDATA%\Programs\cLockedIn`, with a Start-menu shortcut. The installer is not code-signed, so
-Windows SmartScreen may warn: *More info → Run anyway*. On first start a short wizard asks for your name, languages,
-working week, holidays, office and folders; everything can be changed later. Uninstalling keeps your data
+Download `cLockedIn-<version>-setup.exe` from the [latest release](https://github.com/cosfederico/cLockedIn/releases/latest)
+and run it: it installs for the current user only (no administrator rights) in `%LOCALAPPDATA%\Programs\cLockedIn`,
+with a Start-menu shortcut (and a desktop one if you tick it). The installer is not code-signed, so Windows
+SmartScreen may warn: *More info → Run anyway*. On first start a short wizard asks for your name, languages, working
+week, holidays, office and folders; everything can be changed later. Uninstalling keeps your data
 (`%APPDATA%\cLockedIn`) and your archive folder.
+
+**Updates.** *File → Check for updates* (or *Setup → Check for updates*) asks GitHub for the latest release; with
+*Settings → Background → Check for new versions at start* it does so once a day by itself and shows a bar when a
+newer version is out. *Download and install* fetches the installer and updates in place (your data stays). Only
+GitHub's public releases API is contacted, with nothing but the app name and version. *File → About* shows the
+version, links and the changelog.
 
 ## Build the installer
 
@@ -41,8 +48,19 @@ working week, holidays, office and folders; everything can be changed later. Uni
 ```
 
 It builds `dist\cLockedIn\` (PyInstaller, one folder), runs the built app's self-test (`--check`: every module,
-holiday data, translations, a document), and, if [Inno Setup](https://jrsoftware.org/isinfo.php) is installed,
-`dist\cLockedIn-<version>-setup.exe` (`packaging\clockedin.iss`).
+holiday data, translations, PDF rendering, the changelog entry for this version, a document), and, if
+[Inno Setup](https://jrsoftware.org/isinfo.php) is installed, `dist\cLockedIn-<version>-setup.exe`
+(`packaging\clockedin.iss`). The app icon is drawn in code (`clockedin/ui/tray.py`) and saved as a multi-size `.ico`.
+
+## Release
+
+1. Set the version in `clockedin/__init__.py` and add its section to `CHANGELOG.md` (the build refuses otherwise).
+2. Build the installer (above) and commit.
+3. Tag and publish, attaching the installer (its name must end in `-setup.exe` for the in-app updater):
+   ```
+   git tag v1.0.0 && git push origin main v1.0.0
+   gh release create v1.0.0 dist\cLockedIn-1.0.0-setup.exe --title "cLockedIn 1.0.0" --notes-file CHANGELOG.md
+   ```
 
 ## Setup
 

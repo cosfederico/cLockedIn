@@ -152,6 +152,8 @@ DEFAULT_SETTINGS = {
     'display.date_format': 'dd/MM/yyyy',  # app and documents; see clockedin.fmt.DATE_FORMATS
     'display.time_format': '24h',  # '24h' or '12h' (AM/PM)
     'display.theme': 'system',  # 'system', 'light' or 'dark'
+    'updates.check': True,  # ask GitHub for a newer release, at most once a day
+    'updates.last_check': None,
     'user.first_name': '',
     'user.surname': '',
     # placeholders: {SURNAME} {NAME} {Month} {Mmm} {yy} {yyyy} {suffix}

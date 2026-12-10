@@ -19,19 +19,45 @@ from clockedin.ui.widgets import TimeEdit
 from clockedin.ui.translator import tr_error
 
 
-def app_icon() -> QIcon:
-    """A small clock, drawn so the app ships no image files."""
-    pm = QPixmap(64, 64)
+def draw_icon(size: int) -> QPixmap:
+    """The app icon at one size: a white clock on a blue rounded square, drawn in code (no image files).
+    Small sizes drop the minute ticks so the hands stay readable."""
+    from PySide6.QtCore import QPointF
+    from PySide6.QtGui import QLinearGradient
+    pm = QPixmap(size, size)
     pm.fill(Qt.transparent)
     p = QPainter(pm)
     p.setRenderHint(QPainter.Antialiasing)
-    p.setBrush(QColor(52, 120, 200))
-    p.setPen(QPen(QColor(255, 255, 255), 4))
-    p.drawEllipse(QRectF(4, 4, 56, 56))
-    p.drawLine(32, 32, 32, 14)
-    p.drawLine(32, 32, 46, 38)
+    s = size / 64  # drawn on a 64-unit grid
+    grad = QLinearGradient(0, 0, 0, size)
+    grad.setColorAt(0, QColor('#2E86E8'))
+    grad.setColorAt(1, QColor('#0A57B0'))
+    p.setPen(Qt.NoPen)
+    p.setBrush(grad)
+    p.drawRoundedRect(QRectF(2 * s, 2 * s, 60 * s, 60 * s), 14 * s, 14 * s)
+    white = QColor('#FFFFFF')
+    p.setPen(QPen(white, max(1.5, 4.5 * s)))
+    p.setBrush(Qt.NoBrush)
+    p.drawEllipse(QRectF(12 * s, 12 * s, 40 * s, 40 * s))
+    if size >= 32:  # quarter-hour ticks
+        p.setPen(QPen(white, max(1.0, 3 * s), Qt.SolidLine, Qt.RoundCap))
+        for x1, y1, x2, y2 in ((32, 17, 32, 20), (47, 32, 44, 32), (32, 47, 32, 44), (17, 32, 20, 32)):
+            p.drawLine(QPointF(x1 * s, y1 * s), QPointF(x2 * s, y2 * s))
+    p.setPen(QPen(white, max(1.5, 4.5 * s), Qt.SolidLine, Qt.RoundCap))
+    p.drawLine(QPointF(32 * s, 32 * s), QPointF(32 * s, 21 * s))  # hour hand
+    p.drawLine(QPointF(32 * s, 32 * s), QPointF(41 * s, 37 * s))  # minute hand
+    p.setPen(Qt.NoPen)
+    p.setBrush(white)
+    p.drawEllipse(QPointF(32 * s, 32 * s), 2.8 * s, 2.8 * s)
     p.end()
-    return QIcon(pm)
+    return pm
+
+
+def app_icon() -> QIcon:
+    icon = QIcon()
+    for size in (16, 20, 24, 32, 40, 48, 64, 128, 256):
+        icon.addPixmap(draw_icon(size))
+    return icon
 
 
 def now_hhmm() -> str:

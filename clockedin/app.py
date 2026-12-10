@@ -37,7 +37,8 @@ def self_check(report: Path) -> int:
     try:
         import pypdfium2  # document preview: the native PDFium library must load and draw
         pypdfium2.PdfDocument.new().new_page(100, 100).render()
-        for name in ('clockedin.ui.main_window', 'clockedin.ui.home', 'clockedin.ui.preview', 'clockedin.ui.tray', 'clockedin.ui.wizard', 'clockedin.ui.archive_view',
+        for name in ('clockedin.ui.main_window', 'clockedin.ui.home', 'clockedin.ui.preview', 'clockedin.ui.about',
+                     'clockedin.updates', 'clockedin.ui.tray', 'clockedin.ui.wizard', 'clockedin.ui.archive_view',
                      'clockedin.ui.agent_dialog', 'clockedin.ui.schedule_dialog', 'clockedin.ui.translator',
                      'clockedin.location', 'clockedin.importers.table_import', 'openpyxl', 'keyring',
                      'winrt.windows.devices.geolocation'):
@@ -53,6 +54,8 @@ def self_check(report: Path) -> int:
         db.set_setting(conn, 'user.surname', 'CHECK')
         with tempfile.TemporaryDirectory() as tmp:
             build_docx.build_real(conn, 2026, 1).save(Path(tmp) / 'x.docx')
+        from clockedin import __version__, updates
+        assert f'## {__version__}' in updates.changelog(), 'CHANGELOG.md missing or without this version'
         report.write_text('ok', encoding='utf-8')
         return 0
     except Exception:
@@ -113,6 +116,7 @@ def main(argv: list[str] | None = None) -> int:
         QMessageBox.warning(win, 'cLockedIn', f'Daily backup failed: {e}')
     if not (args.autostart and win.hide_on_close):
         win.show()
+    win.check_updates_quietly()
     if import_now:
         win.import_legacy()
     return app.exec()

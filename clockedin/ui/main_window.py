@@ -81,7 +81,8 @@ class MainWindow(QMainWindow):
         self.hide_on_close = False  # set by the tray controller: closing the window keeps the app in the tray
         self.quit_handler = None  # set by the tray controller: exit prompt before quitting
         self.setWindowTitle('cLockedIn')
-        self.setWindowIcon(theme.icon('clock', 'accent', 64))
+        from clockedin.ui.tray import app_icon
+        self.setWindowIcon(app_icon())
         self.model = MonthModel(conn, self)
         self.model.error.connect(self.show_error)
         self.model.changed.connect(self.refresh_side)
@@ -139,6 +140,11 @@ class MainWindow(QMainWindow):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
         lay.addWidget(self.ribbon)
+        from clockedin.ui.about import UpdateBar, UpdateChecker
+        self.update_bar = UpdateBar(self)
+        lay.addWidget(self.update_bar)
+        self.update_checker = UpdateChecker(self)
+        self.update_checker.result.connect(self._update_checked)
         sheet = QVBoxLayout()  # the tabs and their sheet share one left edge, with room around them
         sheet.setContentsMargins(10, 8, 10, 8)
         sheet.addWidget(self.tabs)
@@ -221,13 +227,17 @@ class MainWindow(QMainWindow):
         A('folder', self.tr('Open archive folder'), 'folder',
           lambda: QDesktopServices.openUrl(QUrl.fromLocalFile(str(store.archive_root(self.conn)))))
         A('quit', self.tr('Quit'), 'power', self.request_quit, 'Ctrl+Q')
+        A('about', self.tr('About cLockedIn'), 'info', self.show_about, 'F1', self.tr('Version, links and what is new'))
+        A('updates', self.tr('Check for updates'), 'sync', lambda: self.show_about(check=True), None,
+          self.tr('Look for a newer version on GitHub'))
         A('close_tab', self.tr('Close tab'), 'close', lambda: self.close_tab(self.tabs.currentIndex()), 'Ctrl+W')
 
     def _ribbon(self) -> Ribbon:
         r, a = Ribbon(), self.act
         r.file.setText(self.tr('File'))
         file = QMenu(r.file)
-        for k in ('home', 'export', None, 'schedule', 'settings', None, 'backup', 'folder', None, 'quit'):
+        for k in ('home', 'export', None, 'schedule', 'settings', None, 'backup', 'folder', None, 'updates', 'about',
+                  None, 'quit'):
             file.addSeparator() if k is None else file.addAction(a[k])
         r.file.setMenu(file)
         home = r.page(self.tr('Home'))
@@ -286,6 +296,9 @@ class MainWindow(QMainWindow):
         g.large(a['settings'])
         g.large(a['backup'])
         g.large(a['folder'])
+        g = setup.group('cLockedIn')
+        g.large(a['updates'])
+        g.large(a['about'])
 
         self.search_box = QLineEdit()
         self.search_box.setObjectName('SearchBox')
@@ -546,6 +559,25 @@ class MainWindow(QMainWindow):
         kind, variant, year, month = key
         name = next((tr_home(t) for k, v, t, _ in SHEETS if (k, v) == (kind, variant)), kind)
         return f'{name} · {month_name(month)} {year}'
+
+    def show_about(self, check: bool = False):
+        from clockedin.ui.about import AboutDialog
+        d = AboutDialog(self, parent=self)
+        if check:
+            d.check()
+        d.exec()
+
+    def check_updates_quietly(self):
+        """At start, at most once a day and only if allowed in Settings: a bar appears if a newer version is out."""
+        day = today(self.conn).isoformat()
+        if get_setting(self.conn, 'updates.check') and get_setting(self.conn, 'updates.last_check') != day:
+            set_setting(self.conn, 'updates.last_check', day)
+            self.update_checker.check()
+
+    def _update_checked(self, release, error):
+        from clockedin import updates
+        if error is None and release is not None and updates.is_newer(release.version):
+            self.update_bar.offer(release)
 
     def delete_documents(self, docs):
         """Delete files from the archive (to the Recycle Bin); their open previews close."""

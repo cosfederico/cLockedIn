@@ -475,7 +475,8 @@ class SettingsDialog(QDialog):
                            ('autofill.review', 'Ask me to check autofilled times at the next start'),
                            ('geolocation.enabled', 'Use my location to fill Place (office / remote); '
                                                    'only the decision is kept, never the position'),
-                           ('autofill.departure_from_location', 'Autofill departure: last time I was near the office')):
+                           ('autofill.departure_from_location', 'Autofill departure: last time I was near the office'),
+                           ('updates.check', 'Check for new versions at start (asks GitHub, once a day)')):
             box = QCheckBox(self.tr(label))
             box.setChecked(bool(get_setting(conn, key)))
             self.checks[key] = box
