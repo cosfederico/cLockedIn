@@ -200,6 +200,12 @@ def set_note(conn, date, note: str | None, schedule, calendar):
 ABSENCES = ('ferie', 'festivita', 'malattia', 'permesso')
 
 
+def drop_autofill(conn, date) -> None:
+    """Remove a day's automatic entries (Autofill: the contract schedule or arrival/departure guessed at runtime):
+    real information about the day (an absence, imported times) replaces them. Manual entries stay."""
+    conn.execute("DELETE FROM segment WHERE date = ? AND source = 'autofill'", (date.isoformat(),))
+
+
 def set_absence(conn, first: dt.date, last: dt.date, kind: str, schedule: Schedule, calendar: Calendar, *,
                 minutes: int | None = None, interval: tuple[str, str] | None = None,
                 sick_but_worked: bool = False) -> list[dt.date]:
@@ -243,6 +249,9 @@ def set_absence(conn, first: dt.date, last: dt.date, kind: str, schedule: Schedu
                     _upsert_day(conn, d, schedule, calendar, kind='workday', sick_but_worked=1, permessi_min=0)
                 else:
                     _upsert_day(conn, d, schedule, calendar, kind=kind, permessi_min=0, sick_but_worked=0)
+                if kind != 'permesso' or minutes is None:  # a whole day off: no autofilled hours on it
+                    if not (kind == 'malattia' and sick_but_worked):
+                        drop_autofill(conn, d)
                 changed.append(d)
             d += dt.timedelta(days=1)
     return changed

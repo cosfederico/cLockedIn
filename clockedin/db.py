@@ -138,6 +138,13 @@ MIGRATIONS = [
       action TEXT NOT NULL, before TEXT, after TEXT, origin TEXT, batch TEXT);
     CREATE INDEX audit_batch ON audit(batch);
     """,
+    """
+    -- one-time cleanup: Autofill only fills working days, so autofilled hours on a whole-day absence were left
+    -- behind when the day became an absence later (by import or by hand), before that replaced them
+    DELETE FROM segment WHERE source = 'autofill' AND date IN (
+      SELECT date FROM day WHERE kind IN ('ferie', 'festivita', 'malattia', 'permesso_full', 'absence')
+                             AND NOT sick_but_worked);
+    """,
 ]
 
 AUDITED = {'day': '{r}.date', 'segment': '{r}.id', 'day_schedule_override': "{r}.date || '|' || {r}.scope"}

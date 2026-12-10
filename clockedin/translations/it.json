@@ -219,7 +219,7 @@
 "Import old timesheets (Word, Excel)": "Importa vecchi fogli ore (Word, Excel)",
 "Import timesheets": "Importa fogli ore",
 "Imported": "Importato",
-"Imported days replace earlier imports of the same days; manual entries stay.": "I giorni importati sostituiscono importazioni precedenti degli stessi giorni; le voci manuali restano.",
+"Imported days replace earlier imports and autofilled hours of the same days; manual entries stay.": "I giorni importati sostituiscono le importazioni precedenti e le ore compilate automaticamente degli stessi giorni; le voci manuali restano.",
 "Imports found extra time ({n}): accept or reject it.": "Le importazioni hanno trovato straordinari ({n}): accettali o rifiutali.",
 "In 1": "Entrata 1",
 "In 2": "Entrata 2",

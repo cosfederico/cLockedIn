@@ -390,7 +390,8 @@ class ImportDialog(QDialog):
         table.horizontalHeader().setSectionResizeMode(2, QHeaderView.Stretch)
         table.setEditTriggers(QTableWidget.NoEditTriggers)
         lay.addWidget(table)
-        lay.addWidget(QLabel(self.tr('Imported days replace earlier imports of the same days; manual entries stay.')))
+        lay.addWidget(QLabel(self.tr('Imported days replace earlier imports and autofilled hours of the same days; '
+                                     'manual entries stay.')))
         buttons = _buttons(self, self.tr('Import'))
         buttons.button(QDialogButtonBox.Ok).setEnabled(bool(self.prepared.days))
         lay.addWidget(buttons)

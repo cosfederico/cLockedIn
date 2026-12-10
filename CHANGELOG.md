@@ -28,7 +28,8 @@ The first public release.
   balance per month, extra hours by activity, month-by-month table, CSV export.
 
 ### Imports
-- Old timesheets (Word, Excel) with column mapping; phone call logs and Google Timeline as proposals to review;
+- Old timesheets (Word, Excel) with column mapping; their times and absences replace autofilled hours of the
+  same days (manual entries stay), and importing again gives the same result; phone call logs and Google Timeline as proposals to review;
   WhatsApp and Teams chats analysed by an AI provider of your choice, only after you confirm.
 
 ### Everything else

@@ -9,6 +9,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from clockedin import db
+from clockedin.day_edit import drop_autofill
 from clockedin.importers.legacy_docx import LegacySheet
 from clockedin.importers.table_import import place
 from clockedin.model import to_min, total
@@ -113,7 +114,8 @@ def _plan_row(r, name, schedule, calendar, cutoff, flags) -> DayPlan:
 
 def save(conn, prepared: Prepared, cutoff: dt.date) -> None:
     """Write the prepared days in one transaction: on any error nothing is written and the DB is unchanged.
-    Re-importing replaces earlier imported segments of those days; manual ones stay."""
+    Re-importing replaces earlier imported segments of those days, and automatic ones (Autofill) wherever the file
+    says something about the day (times or an absence); manual entries and proposals to review stay."""
     with db.origin(conn, 'import'), db.transaction(conn):
         for d in prepared.days:
             if d.date >= cutoff and d.kind in ('workday', 'weekend') and not d.permessi_min:
@@ -121,6 +123,8 @@ def save(conn, prepared: Prepared, cutoff: dt.date) -> None:
             db.set_day(conn, d.date, d.kind, luogo=d.luogo, luogo_source=d.luogo and 'import', note=d.note,
                        permessi_min=d.permessi_min)
             conn.execute("DELETE FROM segment WHERE date = ? AND source = 'migration'", (d.date.isoformat(),))
+            if d.segments or d.kind not in ('workday', 'weekend') or d.permessi_min:
+                drop_autofill(conn, d.date)  # the file is the real record of the day
             for s, e in d.segments:
                 db.add_segment(conn, d.date, s, e, 'office' if d.luogo == 'In sede' else 'remote', 'migration',
                                now=cutoff)

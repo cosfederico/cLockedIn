@@ -77,3 +77,20 @@ def test_migration_renames_pure_documents(tmp_path):
     conn = db.connect(path)
     assert conn.execute('SELECT kind FROM document').fetchone()[0] == 'contratto'
     assert db.get_setting(conn, 'doc.format.col_weights.contract') == [1, 2]
+
+
+def test_cleanup_migration_drops_autofill_on_absences(tmp_path):
+    """Databases from before the fix lose autofilled hours left on whole-day absences, and nothing else."""
+    path = str(tmp_path / 'old.db')
+    conn = db.connect(path)
+    conn.execute("INSERT INTO day (date, kind, sick_but_worked) VALUES ('2026-08-10', 'ferie', 0), "
+                 "('2026-08-11', 'workday', 0)")
+    for d in ('2026-08-10', '2026-08-11'):
+        conn.execute("INSERT INTO segment (date, start, \"end\", activity, source, status) VALUES "
+                     "(?, '09:00', '13:00', 'office', 'autofill', 'confirmed')", (d,))
+    conn.execute(f'PRAGMA user_version = {len(db.MIGRATIONS) - 1}')  # as before the cleanup
+    conn.commit()
+    conn.close()
+    conn = db.connect(path)
+    assert [r[0] for r in conn.execute('SELECT date FROM segment')] == ['2026-08-11']
+    assert conn.execute('PRAGMA user_version').fetchone()[0] == len(db.MIGRATIONS)
