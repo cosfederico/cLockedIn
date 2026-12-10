@@ -72,7 +72,8 @@ class DayPanel(QWidget):
         self.table.verticalHeader().hide()
         self.table.setShowGrid(False)
         self.table.doubleClicked.connect(self.edit)
-        QShortcut(QKeySequence.Delete, self.table, self.delete, context=Qt.WidgetShortcut)
+        delete = QShortcut(QKeySequence.Delete, self.table, self.delete)
+        delete.setContext(Qt.WidgetShortcut)  # only in this list: elsewhere Delete clears the selected day
         buttons = QHBoxLayout()
         self.btn_add, self.btn_edit = QPushButton(self.tr('Add…')), QPushButton(self.tr('Edit…'))
         self.btn_del, self.btn_ok = QPushButton(self.tr('Delete')), QPushButton(self.tr('Confirm'))
