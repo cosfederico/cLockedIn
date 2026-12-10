@@ -314,7 +314,10 @@ The look and the organisation follow familiar Office and Acrobat patterns (`cloc
   variations, special schedule; *Copy Monday to Tuesday–Friday*), the holiday country is a list of countries by
   name, the office position is two coordinate fields with *Use current position*. No free text is parsed.
 - **Settings** as a category list (You, Documents, Appearance, Background, Chat analysis).
-- **Light and dark themes** (blue accent on a warm light canvas; near-black surfaces on true black), switched at once
+- **Autofill one day**: the *Autofill day* button next to *Today*, or right-click a day in the table or the week view
+  (also today, for a day you know went by the schedule). In the day panel the Delete key removes the selected
+  intervals.
+- **Light and dark themes** (a blue accent on neutral, soft greys), switched at once
   with the sun/moon button next to the search box, *Setup → Theme* or *Settings → Appearance* (also: same as
   Windows). Icons are drawn on demand in the current colours.
 

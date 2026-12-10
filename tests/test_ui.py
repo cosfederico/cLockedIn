@@ -303,3 +303,18 @@ def test_week_zoom_and_scroll(win):
     lines = _wrap('one two three four five six seven eight nine ten', QFont(), 60, 2)
     assert len(lines) == 2 and lines[-1].endswith('…')
     win.set_mode('table')
+
+
+def test_autofill_one_day_and_panel_delete(win):
+    """Autofill fills only the selected day; deleting in the day panel updates the panel and the table at once."""
+    win.load(2026, 6, select=dt.date(2026, 6, 9))
+    win.autofill_day()
+    assert cell(win, 9, 1) == '09:00' and not cell(win, 10, 1)  # the 10th stays empty
+    win.autofill_day()  # already has times: nothing more
+    assert win.conn.execute("SELECT count(*) FROM segment WHERE date = '2026-06-09'").fetchone()[0] == 2
+    win.panel.table.selectAll()
+    win.panel.delete()  # both intervals at once (question patched to Yes)
+    assert not cell(win, 9, 1) and win.panel.table.rowCount() == 0 and win.current_date() == dt.date(2026, 6, 9)
+    win.load(2026, 6, select=dt.date(2026, 6, 20))  # a Saturday
+    win.autofill_day()
+    assert win.statusBar().currentMessage().startswith('20/06/2026: nothing to fill')

@@ -29,6 +29,7 @@ class WeekView(QWidget):
     segment_clicked = Signal(dict)
     add_requested = Signal(object, int)  # date, minute (rounded to 15)
     day_selected = Signal(object)
+    menu_requested = Signal(object, object)  # date, global position: right-click on a day
 
     HEADER, LEFT = 44, 44
 
@@ -273,6 +274,11 @@ class WeekView(QWidget):
         d = self._day_at(pos.x())
         if d:
             self.day_selected.emit(d)
+
+    def contextMenuEvent(self, event):
+        d = self._day_at(event.pos().x())
+        if d and event.pos().y() > 0:
+            self.menu_requested.emit(d, event.globalPos())
 
     def mouseDoubleClickEvent(self, event):
         pos = event.position()

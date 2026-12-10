@@ -38,8 +38,9 @@ def weekday(d, long: bool = False) -> str:
 
 NO_LUNCH = '—'
 # translucent tints: readable with light and dark themes, and under the selection colour
-COLORS = {'missing': QColor(230, 60, 60, 70), 'absence': QColor(90, 140, 230, 45), 'off': QColor(128, 128, 128, 45),
-          'proposed': QColor(60, 120, 255, 80), 'autofill': QColor(255, 190, 0, 80)}
+# soft tints over the table background, readable in light and dark themes
+COLORS = {'missing': QColor(220, 70, 70, 38), 'absence': QColor(90, 140, 230, 30), 'off': QColor(128, 128, 128, 26),
+          'proposed': QColor(60, 120, 255, 45), 'autofill': QColor(230, 180, 40, 40)}
 
 
 @dataclass

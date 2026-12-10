@@ -100,11 +100,12 @@ class MainWindow(QMainWindow):
         self.view.selectionModel().currentRowChanged.connect(lambda cur, _: self.refresh_side())
 
         self.panel = DayPanel(conn)
-        self.panel.changed.connect(self.model.reload)
+        self.panel.changed.connect(lambda: self._after(True))  # keeps the day selected, so the panel refreshes
         self.week = WeekView(conn)
         self.week.day_selected.connect(self.select_day)
         self.week.segment_clicked.connect(self.edit_segment)
         self.week.add_requested.connect(self.add_extra_at)
+        self.week.menu_requested.connect(self.week_menu)
 
         self._actions()
         self.ribbon = self._ribbon()
@@ -165,6 +166,8 @@ class MainWindow(QMainWindow):
         A('clear', self.tr('Clear day'), 'delete', self.clear_day, None, self.tr('Remove all times, absences and notes'))
         A('autofill', self.tr('Autofill'), 'bolt', self.autofill, None,
           self.tr('Fill working days without times with the contract schedule'))
+        A('autofill_day', self.tr('Autofill day'), 'bolt', self.autofill_day, 'Ctrl+Shift+F',
+          self.tr('Fill the selected day with the contract schedule'))
         A('review', self.tr('Review'), 'review', self.review, None, self.tr('Extra time found by imports: accept or reject it'))
         A('table', self.tr('Table'), 'table', lambda: self.set_mode('table'), 'Ctrl+1', self.tr('Month as a table'), True)
         A('week', self.tr('Week'), 'week', lambda: self.set_mode('week'), 'Ctrl+2', self.tr('Week as a calendar'), True)
@@ -323,11 +326,16 @@ class MainWindow(QMainWindow):
             head.addWidget(b)
         self.month_label = QLabel()
         self.month_label.setObjectName('H1')
-        self.month_label.setMinimumWidth(230)
         head.addWidget(self.month_label)
+        head.addSpacing(10)
         today_btn = QPushButton(self.tr('Today'))
         today_btn.clicked.connect(self.go_today)
         head.addWidget(today_btn)
+        fill = QPushButton(theme.icon('bolt', 'accent_text', 16), self.tr('Autofill day'))
+        fill.setProperty('accent', True)
+        fill.setToolTip(self.act['autofill_day'].toolTip())
+        fill.clicked.connect(self.autofill_day)
+        head.addWidget(fill)
         head.addStretch()
         seg = QWidget()
         seg.setObjectName('Segment')
@@ -531,10 +539,35 @@ class MainWindow(QMainWindow):
     def context_menu(self, pos):
         if not self.view.indexAt(pos).isValid():
             return
+        self.day_menu().exec(self.view.viewport().mapToGlobal(pos))
+
+    def day_menu(self) -> QMenu:
         menu = QMenu(self)
-        for key in ('extra', 'absence', 'lunch', 'special', None, 'clear'):
+        for key in ('autofill_day', None, 'extra', 'absence', 'lunch', 'special', None, 'clear'):
             menu.addSeparator() if key is None else menu.addAction(self.act[key])
-        menu.exec(self.view.viewport().mapToGlobal(pos))
+        return menu
+
+    def week_menu(self, d: dt.date, global_pos):
+        self.select_day(d)
+        self.day_menu().exec(global_pos)
+
+    def autofill_day(self):
+        """The selected day only, with the contract schedule; also today (the day may not be over: you asked)."""
+        d, now = self.current_date() or today(self.conn), today(self.conn)
+        fm = formats(self.conn)
+        days = de.missing_days(self.conn, d, d, self.model.schedule, self.model.calendar,
+                               now + dt.timedelta(days=1)) if d <= now else []
+        if not days:
+            self.statusBar().showMessage(self.tr('{date}: nothing to fill (it already has times, is not a working day, '
+                                                 'or is in the future)').format(date=fm.d(d)), 8000)
+            return
+        try:
+            de.autofill(self.conn, days, self.model.schedule, now)
+        except ValueError as e:
+            self.show_error(tr_error(e))
+            return
+        self._after(True)
+        self.statusBar().showMessage(self.tr('{date} filled with the contract schedule').format(date=fm.d(d)), 6000)
 
     # --- navigation ------------------------------------------------------------------------------------
     def apply_spans(self):

@@ -9,17 +9,18 @@ from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QIconEngine, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import QApplication, QStyleFactory
 
-LIGHT = dict(canvas='#F4F2EE', surface='#FFFFFF', alt='#F8F9FA', hover='#EEF3F8', pressed='#DCE6F1',
-             border='#E0DFDC', strong='#B9B9B9', text='#191919', muted='#5E5E5E', faint='#8C8C8C',
+# greys are pure greys (no tint) and the steps between them are small: calm, low-contrast surfaces
+LIGHT = dict(canvas='#F3F3F3', surface='#FFFFFF', alt='#F8F8F8', hover='#EFEFEF', pressed='#E5E5E5',
+             border='#E2E2E2', strong='#C6C6C6', text='#262626', muted='#666666', faint='#8E8E8E',
              accent='#0A66C2', accent_hover='#004182', accent_text='#FFFFFF', accent_soft='#E8F1FB',
-             selection='#CFE3F8', warn='#915907', warn_soft='#FCF1DC', bad='#CC1016', bad_soft='#FDECEC',
-             good='#057642', good_soft='#E3F3EA', shadow='#00000026', page='#E9E7E3',
+             selection='#D3E5F8', warn='#8A5A10', warn_soft='#FBF3E2', bad='#B42318', bad_soft='#FBEDEC',
+             good='#1E7A45', good_soft='#E8F4EC', shadow='#00000022', page='#EBEBEB',
              chart_a='#0A66C2', chart_b='#D9730D')
-DARK = dict(canvas='#000000', surface='#1B1F23', alt='#15181B', hover='#262C32', pressed='#2F363D',
-            border='#2E353D', strong='#46505B', text='#E9EAEB', muted='#A7AEB5', faint='#6F7780',
-            accent='#71B7FB', accent_hover='#A8D4FF', accent_text='#000000', accent_soft='#13263A',
-            selection='#1E3D5C', warn='#F5C75D', warn_soft='#33280F', bad='#F3848B', bad_soft='#3A1A1D',
-            good='#7FC79A', good_soft='#14301F', shadow='#000000AA', page='#0B0D0F',
+DARK = dict(canvas='#202020', surface='#2B2B2B', alt='#272727', hover='#343434', pressed='#3C3C3C',
+            border='#3A3A3A', strong='#525252', text='#E4E4E4', muted='#A8A8A8', faint='#7A7A7A',
+            accent='#71B7FB', accent_hover='#9DCCFC', accent_text='#0E0E0E', accent_soft='#2A3440',
+            selection='#2F4459', warn='#E8C170', warn_soft='#3A3426', bad='#EE8F8F', bad_soft='#3D2C2C',
+            good='#8CCB9F', good_soft='#2A372E', shadow='#00000088', page='#1A1A1A',
             chart_a='#4A9FF0', chart_b='#D27A1E')
 
 ICONS = dict(home='E80F', calendar='E787', clock='E823', add='E710', delete='E74D', edit='E70F', save='E74E',

@@ -2,7 +2,7 @@
 import datetime as dt
 
 from PySide6.QtCore import QRectF, Qt, Signal
-from PySide6.QtGui import QBrush, QColor, QPainter, QPen
+from PySide6.QtGui import QBrush, QColor, QKeySequence, QPainter, QPen, QShortcut
 from PySide6.QtWidgets import (QHBoxLayout, QHeaderView, QLabel, QMessageBox, QPushButton, QTableWidget,
                                QTableWidgetItem, QVBoxLayout, QWidget)
 
@@ -73,6 +73,7 @@ class DayPanel(QWidget):
         self.table.verticalHeader().hide()
         self.table.setShowGrid(False)
         self.table.doubleClicked.connect(self.edit)
+        QShortcut(QKeySequence.Delete, self.table, self.delete, context=Qt.WidgetShortcut)
         buttons = QHBoxLayout()
         self.btn_add, self.btn_edit = QPushButton(self.tr('Add…')), QPushButton(self.tr('Edit…'))
         self.btn_del, self.btn_ok = QPushButton(self.tr('Delete')), QPushButton(self.tr('Confirm'))
@@ -133,12 +134,20 @@ class DayPanel(QWidget):
             self.changed.emit()
 
     def delete(self):
-        seg = self._selected()
+        """The selected intervals (Delete key or button), after one confirmation."""
+        segs = [self.segments[r] for r in sorted({i.row() for i in self.table.selectedIndexes()})]
+        if not segs:
+            return
         fm = formats(self.conn)
-        if seg and QMessageBox.question(self, self.tr('Delete'), self.tr('Delete the interval {a}–{b}?').format(
-                a=fm.t(seg['start']), b=fm.t(seg['end']) if seg['end'] else '…')) == QMessageBox.Yes:
-            db.delete_segment(self.conn, seg['id'])
-            self.changed.emit()
+        what = (self.tr('Delete the interval {a}–{b}?').format(a=fm.t(segs[0]['start']),
+                                                              b=fm.t(segs[0]['end']) if segs[0]['end'] else '…')
+                if len(segs) == 1 else self.tr('Delete these {n} intervals?').format(n=len(segs)))
+        if QMessageBox.question(self, self.tr('Delete'), what) != QMessageBox.Yes:
+            return
+        with db.origin(self.conn, 'user'):  # one undo step in History
+            for s in segs:
+                db.delete_segment(self.conn, s['id'])
+        self.changed.emit()
 
     def confirm(self):
         seg = self._selected()
