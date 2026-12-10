@@ -1,0 +1,29 @@
+[project]
+name = "clockedin"
+dynamic = ["version"]
+description = "Working hours and extra hours tracker that generates monthly timesheet documents"
+license = "GPL-3.0-or-later"
+license-files = ["LICENSE"]
+requires-python = ">=3.12"
+dependencies = ["python-docx>=1.1", "holidays>=0.60", "tzdata", "PySide6-Essentials>=6.8", "keyring>=24", "openpyxl>=3.1", "pypdfium2>=4.30",
+                "winrt-Windows.Devices.Geolocation; sys_platform == 'win32'",
+                "winrt-Windows.Foundation; sys_platform == 'win32'"]
+
+[tool.setuptools.packages.find]
+include = ["clockedin*"]
+
+[tool.setuptools.dynamic]
+version = {attr = "clockedin.__version__"}
+
+[tool.setuptools.package-data]
+clockedin = ["translations/*.json", "agent/prompt.txt"]
+
+[project.gui-scripts]
+clockedin = "clockedin.app:main"
+
+[project.optional-dependencies]
+dev = ["pytest"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = [".", "tests"]

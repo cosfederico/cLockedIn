@@ -1,0 +1,49 @@
+# Changelog
+
+Notable changes to cLockedIn, newest first. Versions follow [semantic versioning](https://semver.org). Each release
+is on [GitHub](https://github.com/cosfederico/cLockedIn/releases) with its Windows installer.
+
+## 1.0.0 — 2026-12-10
+
+First public release. cLockedIn tracks your working hours, extra hours and absences, and writes the monthly
+timesheets for you.
+
+### Timesheet
+- Month table that works like a spreadsheet: morning, afternoon and evening times, hours, leave, place and extra
+  hours. Type a time and Tab to the next cell.
+- Week view with zoom (Ctrl + wheel) and scrolling. Each block shows its activity, times and note.
+- One time field everywhere: type `930` or `1830`, step with the arrow keys or pick from the list.
+- Extra hours with activity and note, absences (holiday, sick leave, leave by the hour), lunch break and a special
+  schedule for one day.
+- Autofill fills one day or a whole period from your schedule. The Delete key clears the selected day.
+- Future days can be filled in ahead. Documents and reports count a day only once it has passed.
+
+### Schedule
+- Your working week, variations (printed on the Contract sheet or on the Real sheet only), your own days off and
+  public holidays by country.
+- First-run wizard to set it all up.
+
+### Documents
+- Contract, Real and extra-hours Detail sheets, as Word and PDF. PDF uses LibreOffice, which is free.
+- Generation runs in the background, so you can keep working.
+- Home page with every generated file by year and month. Each file shows whether your data changed since it was
+  made. Preview, save a copy, restore an older version or delete (to the Recycle Bin).
+- Preview tabs for PDF and Word files, and a draft preview from the current data before you save.
+- Year dashboard: usual arrival and departure, days worked, holidays and sick days, hours and balance per month,
+  extra hours by activity, and a CSV export.
+
+### Imports
+- Old Word and Excel timesheets, with column mapping. Imported times and absences replace autofilled hours; your
+  manual entries stay. Importing the same file again gives the same result.
+- Phone call logs and Google Timeline, as proposals you review before they are saved.
+- WhatsApp and Teams chats, analysed by an AI provider of your choice, and only after you confirm.
+
+### App
+- Tray icon, start with Windows, arrival and departure reminders, automatic arrival and departure for you to
+  review.
+- Optional location to tell office from remote work. Only the result is kept, never the position.
+- Light and dark themes, English and Italian.
+- Archive with full change history and undo, search, daily backups.
+- About window with this changelog, and a check for new versions on GitHub.
+- Windows installer, per user, no admin rights needed.
+- Free software under the GNU GPL v3 or later.

@@ -1,0 +1,206 @@
+"""Small charts for the dashboards, painted with Qt (no chart library): thin bars on a recessive grid, one axis,
+a legend when there is more than one thing to tell apart, and the exact value on hover.
+
+Colours come from the theme: chart_a (blue, the main series or 'more than the contract') and chart_b (orange,
+'less than the contract'); both validated for colour-blind separation and contrast in light and dark mode."""
+from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen
+from PySide6.QtWidgets import QSizePolicy, QToolTip, QWidget
+
+from clockedin.model import fmt_hours
+from clockedin.ui import theme
+
+
+def _nice_step(span: float, ticks: int = 4) -> float:
+    """A round step in minutes (whole hours, 2, 5, 10, 20, 50 h…) giving about `ticks` grid lines."""
+    for hours in (1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000):
+        if span / (hours * 60) <= ticks:
+            return hours * 60
+    return span / ticks
+
+
+class BarChart(QWidget):
+    """One bar per category (minutes), optionally a marker per bar (e.g. the contract) and signed values
+    (bars above the line in chart_a, below in chart_b)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.labels, self.values, self.markers, self.signed, self.legend = [], [], None, False, []
+        self.tips: list[str] = []
+        self.setMinimumHeight(220)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setMouseTracking(True)
+
+    def set_data(self, labels: list[str], values: list[int], markers: list[int] | None = None, signed: bool = False,
+                 legend: list[tuple[str, str, str]] | None = None, tips: list[str] | None = None) -> None:
+        """legend: (text, 'bar' or 'line', colour token). tips: hover text per bar."""
+        self.labels, self.values, self.markers, self.signed = labels, values, markers, signed
+        self.legend, self.tips = legend or [], tips or []
+        self.update()
+
+    def _plot(self) -> QRectF:
+        return QRectF(48, 30 if self.legend else 10, self.width() - 56, self.height() - (30 if self.legend else 10) - 24)
+
+    def _range(self) -> tuple[float, float, float]:
+        vals = list(self.values) + list(self.markers or [])
+        hi, lo = max(vals + [0]), min(vals + [0])
+        step = _nice_step(max(hi - lo, 60))
+        return (lo // step) * step if lo < 0 else 0, -(-hi // step) * step if hi > 0 else step, step
+
+    def _slot(self, i: int, plot: QRectF) -> QRectF:
+        w = plot.width() / max(1, len(self.values))
+        return QRectF(plot.left() + i * w, plot.top(), w, plot.height())
+
+    def paintEvent(self, _):
+        if not self.values:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        plot = self._plot()
+        lo, hi, step = self._range()
+        y = lambda v: plot.bottom() - (v - lo) / (hi - lo) * plot.height()  # noqa: E731
+        small = QFont(self.font())
+        small.setPointSizeF(self.font().pointSizeF() * 0.85)
+        p.setFont(small)
+        v = lo
+        while v <= hi + 1e-6:  # recessive grid, labelled in hours
+            p.setPen(QPen(theme.color('strong' if v == 0 else 'border'), 1))
+            p.drawLine(QPointF(plot.left(), y(v)), QPointF(plot.right(), y(v)))
+            p.setPen(theme.color('muted'))
+            p.drawText(QRectF(0, y(v) - 8, plot.left() - 6, 16), Qt.AlignRight | Qt.AlignVCenter,
+                       fmt_hours(int(v), signed=self.signed and v != 0))
+            v += step
+        for i, value in enumerate(self.values):
+            slot = self._slot(i, plot)
+            width = min(26.0, slot.width() * 0.5)
+            x = slot.center().x() - width / 2
+            top, bottom = sorted((y(value), y(0)))
+            color = theme.color('chart_b' if self.signed and value < 0 else 'chart_a')
+            if bottom - top >= 1:
+                p.setPen(Qt.NoPen)
+                p.setBrush(color)
+                p.drawRoundedRect(QRectF(x, top, width, bottom - top), 4, 4)
+                square = QRectF(x, bottom - min(4, bottom - top), width, min(4, bottom - top)) if value >= 0 else \
+                    QRectF(x, top, width, min(4, bottom - top))
+                p.fillRect(square, color)  # rounded only at the data end, square on the baseline
+            if self.markers:
+                p.setPen(QPen(theme.color('text'), 2))
+                p.drawLine(QPointF(x - 5, y(self.markers[i])), QPointF(x + width + 5, y(self.markers[i])))
+            p.setPen(theme.color('muted'))
+            p.drawText(QRectF(slot.left(), plot.bottom() + 4, slot.width(), 18), Qt.AlignCenter, self.labels[i])
+        x = self.width() - 8  # legend, top right, right to left
+        metrics = QFontMetricsF(small)
+        for text, kind, token in reversed(self.legend):
+            w = metrics.horizontalAdvance(text)
+            x -= w
+            p.setPen(theme.color('muted'))
+            p.drawText(QRectF(x, 4, w, 18), Qt.AlignVCenter, text)
+            x -= 18
+            if kind == 'bar':
+                p.setPen(Qt.NoPen)
+                p.setBrush(theme.color(token))
+                p.drawRoundedRect(QRectF(x, 8, 12, 10), 2, 2)
+            else:
+                p.setPen(QPen(theme.color(token), 2))
+                p.drawLine(QPointF(x, 13), QPointF(x + 12, 13))
+            x -= 14
+        p.end()
+
+    def mouseMoveEvent(self, event):
+        plot = self._plot()
+        for i in range(len(self.values)):
+            if self._slot(i, plot).contains(event.position()) and i < len(self.tips):
+                QToolTip.showText(event.globalPosition().toPoint(), self.tips[i], self)
+                return
+        QToolTip.hideText()
+
+
+class PieChart(QWidget):
+    """A ring of slices in a fixed order (the colour stays with the thing it stands for), the total in the middle and
+    a legend that names every slice with its value, in hours or as a percentage (set_percent)."""
+
+    def __init__(self, parent=None):
+        super().__init__(parent)
+        self.items: list[tuple[str, int, QColor]] = []
+        self.percent = False
+        self.setMinimumHeight(200)
+        self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setMouseTracking(True)
+
+    def set_data(self, items: list[tuple[str, int, QColor]]) -> None:
+        self.items = [i for i in items if i[1] > 0]
+        self.setFixedHeight(max(200, 28 * len(self.items) + 20))
+        self.update()
+
+    def set_percent(self, on: bool) -> None:
+        self.percent = on
+        self.update()
+
+    def total(self) -> int:
+        return sum(m for _, m, _ in self.items)
+
+    def text(self, minutes: int) -> str:
+        return f'{minutes / self.total() * 100:.0f}%' if self.percent else fmt_hours(minutes)
+
+    def _ring(self) -> QRectF:
+        side = min(self.height() - 16, self.width() * 0.45)
+        return QRectF(8, (self.height() - side) / 2, side, side)
+
+    def paintEvent(self, _):
+        if not self.items:
+            return
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        ring, total = self._ring(), self.total()
+        angle = 90 * 16  # from 12 o'clock, clockwise
+        p.setPen(QPen(theme.color('surface'), 2))  # a thin gap between slices
+        for _, minutes, color in self.items:
+            span = -round(minutes / total * 360 * 16)
+            p.setBrush(color)
+            p.drawPie(ring, angle, span)
+            angle += span
+        hole = ring.adjusted(ring.width() * 0.22, ring.height() * 0.22, -ring.width() * 0.22, -ring.height() * 0.22)
+        p.setPen(Qt.NoPen)
+        p.setBrush(theme.color('surface'))
+        p.drawEllipse(hole)
+        big = QFont(self.font())
+        big.setPointSizeF(self.font().pointSizeF() * 1.35)
+        big.setBold(True)
+        p.setFont(big)
+        p.setPen(theme.color('text'))
+        p.drawText(hole.adjusted(0, -10, 0, -10), Qt.AlignCenter, fmt_hours(total))
+        p.setFont(self.font())
+        p.setPen(theme.color('muted'))
+        p.drawText(hole.adjusted(0, 22, 0, 22), Qt.AlignCenter, self.tr('total'))
+        metrics = QFontMetricsF(self.font())
+        left = ring.right() + 24
+        value_w = max(metrics.horizontalAdvance(self.text(m)) for _, m, _ in self.items) + 4
+        top = (self.height() - 28 * len(self.items)) / 2
+        for i, (name, minutes, color) in enumerate(self.items):  # legend: swatch, name, value
+            y = top + i * 28
+            p.setPen(Qt.NoPen)
+            p.setBrush(color)
+            p.drawRoundedRect(QRectF(left, y + 8, 12, 12), 3, 3)
+            p.setPen(theme.color('text'))
+            name_w = self.width() - left - 22 - value_w - 8
+            p.drawText(QRectF(left + 20, y, name_w, 28), Qt.AlignLeft | Qt.AlignVCenter,
+                       metrics.elidedText(name, Qt.ElideRight, name_w))
+            p.drawText(QRectF(self.width() - value_w - 4, y, value_w, 28), Qt.AlignRight | Qt.AlignVCenter,
+                       self.text(minutes))
+        p.end()
+
+    def mouseMoveEvent(self, event):
+        import math
+        ring, pos = self._ring(), event.position()
+        dx, dy = pos.x() - ring.center().x(), ring.center().y() - pos.y()
+        if not self.items or math.hypot(dx, dy) > ring.width() / 2 or math.hypot(dx, dy) < ring.width() * 0.28:
+            QToolTip.hideText()
+            return
+        clockwise = (90 - math.degrees(math.atan2(dy, dx))) % 360  # degrees from 12 o'clock
+        acc, total = 0.0, self.total()
+        for name, minutes, _ in self.items:
+            acc += minutes / total * 360
+            if clockwise <= acc:
+                QToolTip.showText(event.globalPosition().toPoint(),
+                                  f'{name}: {fmt_hours(minutes)} ({minutes / total * 100:.0f}%)', self)
+                return

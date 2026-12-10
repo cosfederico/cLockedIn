@@ -1,0 +1,49 @@
+import datetime as dt
+
+from clockedin import db
+from clockedin.docs.report import month_row, to_markdown, year_report
+
+STD = [('09:00', '13:00'), ('14:00', '18:00')]
+
+
+def setup():
+    conn = db.connect()
+    t = db.add_template(conn, 'Standard')
+    db.add_rule(conn, t, range(5), STD, is_base=True)
+    db.set_setting(conn, 'schedule.active_template_id', t)
+    db.set_setting(conn, 'holidays.country', None)
+    return conn
+
+
+def work(conn, d, segs, now):
+    for s, e in segs:
+        db.add_segment(conn, d, s, e, 'office', 'manual', now=now)
+
+
+def test_month_to_date_and_markdown():
+    conn = setup()
+    now = dt.date(2026, 6, 4)  # Thursday: counts Mon 1 .. Wed 3
+    work(conn, dt.date(2026, 6, 1), STD, now)
+    work(conn, dt.date(2026, 6, 2), [('09:00', '13:00'), ('14:00', '19:30')], now)
+    work(conn, dt.date(2026, 6, 3), [('14:00', '18:00')], now)
+    db.set_day(conn, dt.date(2026, 6, 3), 'workday', permessi_min=240)
+    db.add_segment(conn, dt.date(2026, 6, 1), '20:00', '21:00', 'remote', 'agent:x', status='proposed', now=now)
+    r = month_row(conn, 2026, 6, now=now)
+    assert (r.contratto, r.lavorate, r.permessi, r.extra, r.netto) == (3 * 480, 1290, 240, 90, 90)
+    assert r.to_date == dt.date(2026, 6, 3)
+    assert month_row(conn, 2026, 7, now=now) is None  # not started
+
+    rows = year_report(conn, 2026, now=now)
+    md = to_markdown(rows)
+    assert md.splitlines()[0] == '| Mese | Contratto | Lavorate | Permessi | Extra | Netto |'
+    assert '| Giugno (al 03/06) | 24 | 21:30 | 4 | +1:30 | +1:30 |' in md
+    assert '**Totale**' in md
+
+
+def test_netto_differs_from_extra_is_explained():
+    conn = setup()
+    db.set_day(conn, dt.date(2026, 6, 6), 'weekend', permessi_min=60)  # permesso on a Saturday: data anomaly
+    rows = year_report(conn, 2026, now=dt.date(2026, 6, 8))
+    june = rows[5]
+    assert june.netto - june.extra == 60
+    assert 'Giugno: Netto' in to_markdown(rows)

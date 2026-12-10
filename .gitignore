@@ -1,0 +1,20 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+*.egg-info/
+build/
+dist/
+# local agent tooling
+.claude/
+.archeus/
+# personal reference documents (local test fixtures, never committed)
+examples/
+# Word lock files
+~$*
+# private: design notes with personal data, agent notes, personal test fixtures
+FogliOre_App_Plan.md
+CLAUDE.md
+AGENTS.md
+tests/local/
+tests/local_fixtures.json
