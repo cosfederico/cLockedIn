@@ -112,7 +112,6 @@ class MainWindow(QMainWindow):
         self.home = HomePage(conn, self)
         self.tabs = QTabWidget()
         self.tabs.setObjectName('DocTabs')
-        self.tabs.setDocumentMode(True)
         self.tabs.setTabsClosable(True)
         self.tabs.setMovable(True)
         self.tabs.tabCloseRequested.connect(self.close_tab)
@@ -125,7 +124,10 @@ class MainWindow(QMainWindow):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
         lay.addWidget(self.ribbon)
-        lay.addWidget(self.tabs, 1)
+        sheet = QVBoxLayout()  # the tabs and their sheet share one left edge, with room around them
+        sheet.setContentsMargins(10, 8, 10, 8)
+        sheet.addWidget(self.tabs)
+        lay.addLayout(sheet, 1)
         self.setCentralWidget(central)
         self.totals = QLabel()
         self.totals.setContentsMargins(0, 0, 10, 0)
@@ -228,6 +230,16 @@ class MainWindow(QMainWindow):
         g.large(a['table'])
         g.large(a['week'])
 
+        imp = r.page(self.tr('Import'))
+        g = imp.group(self.tr('Timesheets'))
+        g.large(a['imp_sheets'])
+        g = imp.group(self.tr('Find extra time in'))
+        g.large(a['imp_calls'])
+        g.large(a['imp_timeline'])
+        g.large(a['imp_chat'])
+        g = imp.group(self.tr('Proposals'))
+        g.large(a['review'])
+
         docs = r.page(self.tr('Documents'))
         g = docs.group(self.tr('This month'))
         g.large(a['preview'], self._sheets_menu(lambda k, v: self.preview_draft(k, v, self.model.year,
@@ -247,20 +259,16 @@ class MainWindow(QMainWindow):
         g.large(a['history'])
         g.large(a['search'])
 
-        imp = r.page(self.tr('Import'))
-        g = imp.group(self.tr('Timesheets'))
-        g.large(a['imp_sheets'])
-        g = imp.group(self.tr('Find extra time in'))
-        g.large(a['imp_calls'])
-        g.large(a['imp_timeline'])
-        g.large(a['imp_chat'])
-        g = imp.group(self.tr('Proposals'))
-        g.large(a['review'])
-
         setup = r.page(self.tr('Setup'))
         g = setup.group(self.tr('Your work'))
         g.large(a['schedule'])
         g = setup.group(self.tr('App'))
+        menu = QMenu(self)
+        for mode, label, icon in (('system', self.tr('Same as Windows'), 'settings'), ('light', self.tr('Light'), 'sun'),
+                                  ('dark', self.tr('Dark'), 'moon')):
+            menu.addAction(theme.icon(icon), label, lambda mode=mode: self.set_theme(mode))
+        g.large(self._act('theme', self.tr('Theme'), 'sun', lambda: None, None,
+                          self.tr('Light or dark, or the same as Windows')), menu)
         g.large(a['settings'])
         g.large(a['backup'])
         g.large(a['folder'])
@@ -270,8 +278,31 @@ class MainWindow(QMainWindow):
         self.search_box.setPlaceholderText(self.tr('Search notes, chats, documents (Ctrl+K)'))
         self.search_box.addAction(theme.icon('search', 'muted'), QLineEdit.LeadingPosition)
         self.search_box.returnPressed.connect(lambda: self.open_search(self.search_box.text()))
-        r.add_corner(self.search_box)
+        holder = QWidget()  # margins outside the box: Qt places the search icon from the widget's own edge
+        hl = QHBoxLayout(holder)
+        hl.setContentsMargins(12, 4, 8, 4)
+        hl.addWidget(self.search_box)
+        r.add_corner(holder)
+        self.theme_btn = QToolButton()
+        self.theme_btn.setObjectName('ThemeToggle')
+        self.theme_btn.setIconSize(QSize(18, 18))
+        self.theme_btn.clicked.connect(lambda: self.set_theme('light' if theme.is_dark() else 'dark'))
+        r.add_corner(self.theme_btn)
+        self._theme_button()
         return r
+
+    def _theme_button(self):
+        dark = theme.is_dark()
+        self.theme_btn.setIcon(theme.icon('sun' if dark else 'moon', 'muted'))
+        self.theme_btn.setToolTip(self.tr('Switch to the light theme') if dark else self.tr('Switch to the dark theme'))
+
+    def set_theme(self, mode: str):
+        """'system', 'light' or 'dark': applied at once and remembered."""
+        set_setting(self.conn, 'display.theme', mode)
+        theme.apply(QApplication.instance(), mode)
+        self._theme_button()
+        self.home.refresh()  # its figures carry colours of their own
+        self.model.reload()
 
     def _sheets_menu(self, slot) -> QMenu:
         from clockedin.ui.home import SHEETS
@@ -735,7 +766,7 @@ class MainWindow(QMainWindow):
         ok = SettingsDialog(self.conn, parent=self).exec()
         self._after(ok)
         if ok:
-            self.home.refresh()
+            self.set_theme(get_setting(self.conn, 'display.theme'))
             self.settings_changed.emit()
 
     def backup(self):

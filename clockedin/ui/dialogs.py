@@ -425,7 +425,7 @@ class SettingsDialog(QDialog):
         for key, text in (('system', self.tr('Same as Windows')), ('light', self.tr('Light')), ('dark', self.tr('Dark'))):
             self.theme.addItem(text, key)
         self.theme.setCurrentIndex(max(0, self.theme.findData(get_setting(conn, 'display.theme'))))
-        look.addRow(self.tr('Theme (after a restart)'), self.theme)
+        look.addRow(self.tr('Theme'), self.theme)
         look.addRow(self.tr('App language (after a restart)'), self.app_language)
         look.addRow(self.tr('Date format (app and documents)'), self.date_format)
         look.addRow(self.tr('Time format (app and documents)'), self.time_format)

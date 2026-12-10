@@ -56,17 +56,19 @@ def test_schedule_dialog(qapp, monkeypatch):
         bad.base.value()
 
 
-def test_printed_hours_warning(qapp, monkeypatch):
+def test_scope_decides_printing(qapp):
+    """Contract variations are printed on the Contract sheet, real-only ones never (no separate option)."""
     from clockedin.ui import schedule_dialog as sd
-    asked = []
-    monkeypatch.setattr(QMessageBox, 'question', lambda *a, **k: asked.append(a[2]) or QMessageBox.No)
     conn = new_db()
     d = sd.ScheduleDialog(conn)
-    d.variations.append({'name': 'Short', 'weekdays': [3], 'intervals': [('10:00', '12:00')], 'is_base': False,
-                         'scope': 'real', 'show': True, 'valid_from': None, 'valid_to': None})
+    for name, scope in (('Short', 'real'), ('Long', 'contract')):
+        d.variations.append({'name': name, 'weekdays': [3 if scope == 'real' else 4], 'intervals': [('10:00', '12:00')],
+                             'is_base': False, 'scope': scope, 'show': scope == 'real', 'valid_from': None,
+                             'valid_to': None})
     d.accept()
-    assert asked and 'Short' in asked[0]
-    assert not any(r.name == 'Short' for r in load_schedule(conn).rules)  # not saved
+    s = load_schedule(conn)
+    assert s.printed(THU) == [('09:00', '13:00'), ('14:00', '18:00')]  # real only: the contract stays printed
+    assert s.printed(THU + dt.timedelta(days=1)) == [('10:00', '12:00')]
 
 
 def test_override_dialog(qapp):

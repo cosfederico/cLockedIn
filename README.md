@@ -269,8 +269,7 @@ Error messages from the core are shown translated when they are fixed text; mess
 
 - *File → Work schedule*: schedules (one in use, several possible, e.g. for another job), the week (time ranges
   per weekday), **variations** (days, optional period, hours, *Contract* or
-  *Real only*, whether the Contract sheet prints them — with a warning when the printed hours don't add up to the
-  contract), **days off** of your own (once or every year), and a live preview of any date.
+  *Real only*; contract variations are printed on the Contract sheet, real-only ones are not), **days off** of your own (once or every year), and a live preview of any date.
   *Home → Record → Special schedule* sets a one-day schedule. (`clockedin/ui/schedule_dialog.py`)
 - A new, empty database opens the **first-run wizard** (`clockedin/ui/wizard.py`): languages, name, week,
   public-holiday country (from the Windows region), office position and location option, archive folder,
@@ -281,8 +280,8 @@ Error messages from the core are shown translated when they are fixed text; mess
 
 The look and the organisation follow familiar Office and Acrobat patterns (`clockedin/ui/theme.py`):
 
-- **Ribbon** (`ribbon.py`): a *File* menu and the tabs *Home* (go to, record, fill in, view), *Documents* (preview,
-  generate, export, library, archive, report, look back), *Import* and *Setup*. Every button is an action with a
+- **Ribbon** (`ribbon.py`): a *File* menu and the tabs *Home* (go to, record, fill in, view), *Import*,
+  *Documents* (preview, generate, export, library, archive, report, look back) and *Setup*. Every button is an action with a
   tooltip and, where it makes sense, a shortcut; double-click a ribbon tab to fold the ribbon. Search box at the top
   right (Ctrl+K).
 - **Document tabs** below the ribbon: *Home*, *Timesheet* (the month table or week, with the day panel and a message
@@ -302,8 +301,10 @@ The look and the organisation follow familiar Office and Acrobat patterns (`cloc
 - **Structured inputs** (`widgets.py`): hours are time ranges of two `__:__` fields with add/remove buttons (week,
   variations, special schedule; *Copy Monday to Tuesday–Friday*), the holiday country is a list of countries by
   name, the office position is two coordinate fields with *Use current position*. No free text is parsed.
-- **Settings** as a category list (You, Documents, Appearance, Background, Chat analysis); *Appearance → Theme*:
-  same as Windows, light or dark.
+- **Settings** as a category list (You, Documents, Appearance, Background, Chat analysis).
+- **Light and dark themes** (blue accent on a warm light canvas; near-black surfaces on true black), switched at once
+  with the sun/moon button next to the search box, *Setup → Theme* or *Settings → Appearance* (also: same as
+  Windows). Icons are drawn on demand in the current colours.
 
 ## Tests
 

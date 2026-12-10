@@ -18,7 +18,9 @@ from clockedin.ui.month_model import WEEKDAYS, WEEKDAYS_LONG, tr
 from clockedin.ui.translator import tr_error
 from clockedin.ui.widgets import IntervalsEdit, fit_columns
 
-SCOPES = {'contract': N_('Contract (changes contracted hours)'), 'real': N_('Real only (expected hours, not the contract)')}
+# the scope also decides what the Contract sheet prints: contract hours are printed there, real-only hours are not
+SCOPES = {'contract': N_('Contract (changes the contracted hours, printed on the Contract sheet)'),
+          'real': N_('Real only (expected hours; the Contract sheet keeps the contract)')}
 
 
 class BaseWeek(QWidget):
@@ -106,8 +108,6 @@ class VariationDialog(QDialog):
         for k, v in SCOPES.items():
             self.scope.addItem(self.tr(v), k)
         self.scope.setCurrentIndex(max(0, self.scope.findData(rule.get('scope', 'real'))))
-        self.show_ = QCheckBox(self.tr('Print these hours on the Contract sheet'))
-        self.show_.setChecked(rule.get('show', False))
         form.addRow(self.tr('Name'), self.name)
         form.addRow(self.tr('Days'), row)
         for box, field in ((self.has_from, self.from_), (self.has_to, self.to_)):
@@ -119,7 +119,6 @@ class VariationDialog(QDialog):
             form.addRow('', line)
         form.addRow(self.tr('Hours'), self.hours)
         form.addRow(self.tr('Applies to'), self.scope)
-        form.addRow('', self.show_)
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
@@ -139,7 +138,8 @@ class VariationDialog(QDialog):
             QMessageBox.warning(self, self.windowTitle(), self.tr('Give a name, at least one day and a valid period.'))
             return
         self.rule = {'name': self.name.text().strip(), 'weekdays': days, 'intervals': hours, 'is_base': False,
-                     'scope': self.scope.currentData(), 'show': self.show_.isChecked(), 'valid_from': first,
+                     'scope': self.scope.currentData(), 'show': self.scope.currentData() == 'contract',
+                     'valid_from': first,
                      'valid_to': last}
         super().accept()
 
@@ -179,9 +179,8 @@ class ScheduleDialog(QDialog):
         vl = QVBoxLayout(var)
         vl.addWidget(QLabel(self.tr('Variations replace the week\'s hours on some days, e.g. a different Thursday '
                                     'from a given date. "Real only" changes the expected hours but not the contract.')))
-        self.var_table = QTableWidget(0, 6)
-        self.var_table.setHorizontalHeaderLabels([self.tr(h) for h in ('Name', 'Days', 'Period', 'Hours', 'Applies to',
-                                                                      'On the Contract sheet')])
+        self.var_table = QTableWidget(0, 5)
+        self.var_table.setHorizontalHeaderLabels([self.tr(h) for h in ('Name', 'Days', 'Period', 'Hours', 'Applies to')])
         self.var_table.setSelectionBehavior(QTableWidget.SelectRows)
         self.var_table.setEditTriggers(QTableWidget.NoEditTriggers)
         self.var_table.doubleClicked.connect(self.edit_variation)
@@ -269,8 +268,7 @@ class ScheduleDialog(QDialog):
             period = ' – '.join(fm.d(d) if d else '…' for d in (r['valid_from'], r['valid_to'])) \
                 if r['valid_from'] or r['valid_to'] else self.tr('always')
             for j, text in enumerate((r['name'], ' '.join(tr(WEEKDAYS[d]) for d in r['weekdays']), period,
-                                      format_intervals(r['intervals']), self.tr(SCOPES[r['scope']]).split(' (')[0],
-                                      self.tr('yes') if r['show'] else self.tr('no'))):
+                                      format_intervals(r['intervals']), self.tr(SCOPES[r['scope']]).split(' (')[0])):
                 self.var_table.setItem(i, j, QTableWidgetItem(text))
         fit_columns(self.var_table)
         self.preview()
@@ -334,7 +332,8 @@ class ScheduleDialog(QDialog):
 
     # --- preview / save ----------------------------------------------------------------------------------------
     def rules(self) -> list[dict]:
-        return BaseWeek.to_rules(self.base.value()) + self.variations
+        # the Contract sheet prints contract variations and never real-only ones (older schedules could differ)
+        return BaseWeek.to_rules(self.base.value()) + [{**v, 'show': v['scope'] == 'contract'} for v in self.variations]
 
     def preview(self, *_):
         try:
@@ -356,14 +355,6 @@ class ScheduleDialog(QDialog):
         if not any(r.get('is_base') for r in rules):
             QMessageBox.warning(self, self.windowTitle(), self.tr('The week needs at least one working day.'))
             return
-        base = self.base.value()
-        minutes = lambda iv: sum(int(e[:2]) * 60 + int(e[3:]) - int(s[:2]) * 60 - int(s[3:]) for s, e in iv)  # noqa
-        odd = [r['name'] for r in self.variations if r['scope'] == 'real' and r['show']
-               and any(minutes(r['intervals']) != minutes(base.get(d, [])) for d in r['weekdays'])]
-        if odd and QMessageBox.question(self, self.windowTitle(), self.tr(
-                'On the Contract sheet these variations print hours that do not add up to the contracted hours of '
-                'their days: {names}. Save anyway?').format(names=', '.join(odd))) != QMessageBox.Yes:
-            return
         db.replace_rules(self.conn, self.template.currentData(), rules)
         set_setting(self.conn, 'schedule.active_template_id', self.template.currentData())
         set_setting(self.conn, 'holidays.custom', self.days_off)
@@ -383,10 +374,8 @@ class OverrideDialog(QDialog):
             self.scope.addItem(self.tr(v), k)
         self.scope.setCurrentIndex(1)
         self.hours = IntervalsEdit(twelve=formats(conn).time == '12h', empty_text=self.tr('No hours that day'))
-        self.show_ = QCheckBox(self.tr('Print these hours on the Contract sheet'))
         form.addRow(self.tr('Applies to'), self.scope)
         form.addRow(self.tr('Hours'), self.hours)
-        form.addRow('', self.show_)
         buttons = QDialogButtonBox(QDialogButtonBox.Save | QDialogButtonBox.Cancel)
         remove = buttons.addButton(self.tr('Remove special schedule'), QDialogButtonBox.DestructiveRole)
         remove.clicked.connect(self.remove)
@@ -400,7 +389,6 @@ class OverrideDialog(QDialog):
         row = self.conn.execute('SELECT * FROM day_schedule_override WHERE date = ? AND scope = ?',
                                 (self.date.isoformat(), self.scope.currentData())).fetchone()
         self.hours.set_value([tuple(i) for i in json.loads(row['intervals'])] if row else [])
-        self.show_.setChecked(bool(row['show']) if row else False)
 
     def remove(self):
         db.delete_override(self.conn, self.date, self.scope.currentData())
@@ -412,5 +400,5 @@ class OverrideDialog(QDialog):
         except ValueError as e:
             QMessageBox.warning(self, self.windowTitle(), tr_error(e))
             return
-        db.set_override(self.conn, self.date, self.scope.currentData(), hours, self.show_.isChecked())
+        db.set_override(self.conn, self.date, self.scope.currentData(), hours, self.scope.currentData() == 'contract')
         super().accept()

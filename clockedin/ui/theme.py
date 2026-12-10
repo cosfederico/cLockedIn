@@ -1,22 +1,24 @@
 """Design system: colour tokens (light / dark), one style sheet, and icons from the Windows icon font.
 
 Everything visual goes through here so the whole app reads as one product: a ribbon on top (as in Office), document
-tabs below it (as in Acrobat), white surfaces on a soft grey canvas, one accent colour for what matters.
+tabs below it (as in Acrobat), white cards on a warm light canvas with one clear blue for what matters (light), or
+near-black surfaces on true black (dark). The theme can change while the app runs: icons are drawn on demand in the
+current colours.
 """
 from PySide6.QtCore import QRect, Qt
-from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QPainter, QPalette, QPixmap
+from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QIconEngine, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import QApplication, QStyleFactory
 
-LIGHT = dict(canvas='#F3F3F3', surface='#FFFFFF', alt='#F9F9F9', hover='#EDEDED', pressed='#E3E3E3',
-             border='#E1E1E1', strong='#C9C9C9', text='#1B1B1B', muted='#616161', faint='#9A9A9A',
-             accent='#0E7A6D', accent_hover='#0B6A5E', accent_text='#FFFFFF', accent_soft='#E1F2EF',
-             selection='#CBE8E3', warn='#9D5D00', warn_soft='#FFF4CE', bad='#C42B1C', bad_soft='#FDE7E9',
-             good='#0F7B0F', good_soft='#DFF6DD', shadow='#00000022', page='#E6E6E6')
-DARK = dict(canvas='#1C1C1C', surface='#2B2B2B', alt='#262626', hover='#353535', pressed='#3D3D3D',
-            border='#3A3A3A', strong='#4D4D4D', text='#F2F2F2', muted='#B5B5B5', faint='#808080',
-            accent='#3CC4B0', accent_hover='#55D1BE', accent_text='#0B1F1C', accent_soft='#1D3B37',
-            selection='#24534C', warn='#FCE100', warn_soft='#433519', bad='#FF99A4', bad_soft='#442726',
-            good='#6CCB5F', good_soft='#293D2A', shadow='#00000066', page='#141414')
+LIGHT = dict(canvas='#F4F2EE', surface='#FFFFFF', alt='#F8F9FA', hover='#EEF3F8', pressed='#DCE6F1',
+             border='#E0DFDC', strong='#B9B9B9', text='#191919', muted='#5E5E5E', faint='#8C8C8C',
+             accent='#0A66C2', accent_hover='#004182', accent_text='#FFFFFF', accent_soft='#E8F1FB',
+             selection='#CFE3F8', warn='#915907', warn_soft='#FCF1DC', bad='#CC1016', bad_soft='#FDECEC',
+             good='#057642', good_soft='#E3F3EA', shadow='#00000026', page='#E9E7E3')
+DARK = dict(canvas='#000000', surface='#1B1F23', alt='#15181B', hover='#262C32', pressed='#2F363D',
+            border='#2E353D', strong='#46505B', text='#E9EAEB', muted='#A7AEB5', faint='#6F7780',
+            accent='#71B7FB', accent_hover='#A8D4FF', accent_text='#000000', accent_soft='#13263A',
+            selection='#1E3D5C', warn='#F5C75D', warn_soft='#33280F', bad='#F3848B', bad_soft='#3A1A1D',
+            good='#7FC79A', good_soft='#14301F', shadow='#000000AA', page='#0B0D0F')
 
 ICONS = dict(home='E80F', calendar='E787', clock='E823', add='E710', delete='E74D', edit='E70F', save='E74E',
              save_as='E792', download='E896', folder='E8B7', open_file='E8E5', document='E8A5', pdf='EA90',
@@ -26,9 +28,10 @@ ICONS = dict(home='E80F', calendar='E787', clock='E823', add='E710', delete='E74
              info='E946', close='E711', print='E749', zoom_in='E8A3', zoom_out='E71F', fit='E9A6', more='E712',
              share='E72D', cup='EC32', report='E9F9', archive='E7B8', schedule='EE93', open_ext='E8A7',
              power='E7E8', library='E8F1', copy='E8C8', chart='E9D2', review='F0E3', checklist='EADF',
-             cloud='E753', person='E77B', sync='E895', clear='E894', mark='E7C1')
+             cloud='E753', person='E77B', sync='E895', clear='E894', mark='E7C1', sun='E706', moon='E708')
 
 _tokens = dict(LIGHT)
+_mode = 'light'
 _icon_font: str | None = None
 
 
@@ -37,7 +40,11 @@ def tokens() -> dict:
 
 
 def color(name: str) -> QColor:
-    return QColor(_tokens[name])
+    return QColor(_tokens[name]) if name in _tokens else QColor(name)
+
+
+def is_dark() -> bool:
+    return _mode == 'dark'
 
 
 def _font_family() -> str | None:
@@ -48,29 +55,41 @@ def _font_family() -> str | None:
     return _icon_font or None
 
 
+class _Glyph(QIconEngine):
+    """Draws the glyph when asked, in the colour of the current theme: a theme change needs only a repaint."""
+
+    def __init__(self, glyph: str, tint: str):
+        super().__init__()
+        self.glyph, self.tint = glyph, tint
+
+    def paint(self, painter, rect, mode, state):
+        painter.save()
+        painter.setRenderHint(QPainter.TextAntialiasing)
+        f = QFont(_font_family())
+        f.setPixelSize(max(1, int(min(rect.width(), rect.height()) * 0.8)))
+        painter.setFont(f)
+        painter.setPen(color('faint') if mode == QIcon.Disabled else color(self.tint))
+        painter.drawText(rect, Qt.AlignCenter, self.glyph)
+        painter.restore()
+
+    def pixmap(self, size, mode, state):
+        pm = QPixmap(size)
+        pm.fill(Qt.transparent)
+        p = QPainter(pm)
+        self.paint(p, QRect(0, 0, size.width(), size.height()), mode, state)
+        p.end()
+        return pm
+
+    def clone(self):
+        return _Glyph(self.glyph, self.tint)
+
+
 def icon(name: str, tint: str = 'text', size: int = 32) -> QIcon:
-    """A glyph of the Windows icon font (Segoe Fluent Icons on Windows 11, MDL2 Assets on 10) as an icon.
-    Without either font the icon is empty and buttons show only their text."""
-    family = _font_family()
-    result = QIcon()
-    if not family or name not in ICONS:
-        return result
-    for mode, col in ((QIcon.Normal, color(tint) if tint in _tokens else QColor(tint)),
-                      (QIcon.Disabled, color('faint')), (QIcon.Active, color(tint) if tint in _tokens else QColor(tint))):
-        for scale in (1, 2):
-            pm = QPixmap(size * scale, size * scale)
-            pm.fill(Qt.transparent)
-            pm.setDevicePixelRatio(scale)
-            p = QPainter(pm)
-            p.setRenderHint(QPainter.TextAntialiasing)
-            f = QFont(family)
-            f.setPixelSize(int(size * 0.8))
-            p.setFont(f)
-            p.setPen(col)
-            p.drawText(QRect(0, 0, size, size), Qt.AlignCenter, chr(int(ICONS[name], 16)))
-            p.end()
-            result.addPixmap(pm, mode)
-    return result
+    """A glyph of the Windows icon font (Segoe Fluent Icons on Windows 11, MDL2 Assets on 10) as an icon, tinted
+    with a colour token. Without either font the icon is empty and buttons show only their text."""
+    if not _font_family() or name not in ICONS:
+        return QIcon()
+    return QIcon(_Glyph(chr(int(ICONS[name], 16)), tint))
 
 
 def system_dark() -> bool:
@@ -80,8 +99,9 @@ def system_dark() -> bool:
 
 def apply(app: QApplication, mode: str = 'system') -> None:
     """mode: 'system', 'light' or 'dark'."""
-    global _tokens
-    _tokens = DARK if mode == 'dark' or (mode == 'system' and system_dark()) else LIGHT
+    global _tokens, _mode
+    _mode = 'dark' if mode == 'dark' or (mode == 'system' and system_dark()) else 'light'
+    _tokens = DARK if _mode == 'dark' else LIGHT
     t = _tokens
     app.setStyle(QStyleFactory.create('Fusion'))
     pal = QPalette()
@@ -99,6 +119,8 @@ def apply(app: QApplication, mode: str = 'system') -> None:
     font.setPointSizeF(9.5)
     app.setFont(font)
     app.setStyleSheet(STYLE.format(**t))
+    for w in app.allWidgets():  # icons and custom painting pick up the new colours
+        w.update()
 
 
 STYLE = """
@@ -126,19 +148,21 @@ QToolTip {{ background: {surface}; color: {text}; border: 1px solid {border}; pa
 #RibbonGroup QToolButton:pressed, #RibbonGroup QToolButton:checked {{ background: {accent_soft};
                             border-color: {selection}; }}
 #RibbonGroup QToolButton::menu-indicator {{ subcontrol-position: bottom center; bottom: -2px; }}
-#SearchBox {{ background: {alt}; border: 1px solid {border}; border-radius: 4px; padding: 4px 8px;
-              min-width: 260px; margin: 3px 10px; }}
+#SearchBox {{ background: {alt}; border: 1px solid {border}; border-radius: 15px; padding: 3px 12px 3px 4px;
+              min-width: 300px; min-height: 22px; }}
 #SearchBox:focus {{ border: 1px solid {accent}; background: {surface}; }}
+#ThemeToggle {{ margin: 4px 8px 4px 0; padding: 4px; border-radius: 15px; }}
 
-/* --- document tabs ------------------------------------------------------------------------------------------ */
-#DocTabs::pane {{ border: none; background: {canvas}; }}
-#DocTabs > QTabBar {{ background: {canvas}; }}
+/* --- document tabs: the tabs sit on a framed sheet; the selected one opens into it --------------------------- */
+#DocTabs::pane {{ border: 1px solid {border}; border-radius: 8px; border-top-left-radius: 0; background: {surface};
+                  top: -1px; }}
+#DocTabs > QTabBar {{ background: transparent; }}
 #DocTabs > QTabBar::tab {{ background: transparent; border: 1px solid transparent; border-bottom: none;
-                           border-top-left-radius: 6px; border-top-right-radius: 6px; padding: 6px 12px;
-                           margin: 6px 1px 0 1px; color: {muted}; min-width: 90px; }}
+                           border-top-left-radius: 8px; border-top-right-radius: 8px; padding: 7px 14px;
+                           margin: 0 2px 0 0; color: {muted}; min-width: 90px; }}
 #DocTabs > QTabBar::tab:hover {{ background: {hover}; color: {text}; }}
 #DocTabs > QTabBar::tab:selected {{ background: {surface}; color: {text}; border-color: {border};
-                                    font-weight: 600; }}
+                                    font-weight: 600; margin-bottom: -1px; }}
 #DocTabs > QTabBar::close-button {{ subcontrol-position: right; }}
 
 /* --- surfaces ----------------------------------------------------------------------------------------------- */
@@ -166,7 +190,8 @@ QToolTip {{ background: {surface}; color: {text}; border: 1px solid {border}; pa
 #InfoBar {{ background: {accent_soft}; border: 1px solid {selection}; border-radius: 6px; }}
 #WarnBar {{ background: {warn_soft}; border: 1px solid {warn_soft}; border-radius: 6px; }}
 QToolButton[bare="true"]::menu-indicator {{ image: none; width: 0; }}
-#Library {{ background: {surface}; border: none; border-right: 1px solid {border}; }}
+#Library {{ background: {surface}; border: none; border-right: 1px solid {border}; border-radius: 0;
+            padding: 6px 4px; }}
 #Library::item {{ padding: 5px 4px; border-radius: 4px; }}
 #Library::item:hover {{ background: {hover}; }}
 #Library::item:selected {{ background: {accent_soft}; color: {text}; }}
