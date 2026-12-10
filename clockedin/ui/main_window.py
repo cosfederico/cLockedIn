@@ -149,9 +149,6 @@ class MainWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self.totals)
         self.resize(1440, 880)
         self.go_today()
-        self.stack.setCurrentWidget(self.week)  # the timesheet opens on the week; Table is one click away
-        self.act['week'].setChecked(True)
-        self.refresh_side()
         self.tabs.setCurrentWidget(self.home)
         self._recent = [self.home]
 

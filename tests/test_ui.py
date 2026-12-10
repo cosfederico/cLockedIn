@@ -389,7 +389,7 @@ def test_generation_in_the_background(qapp, tmp_path, monkeypatch):
 
 
 def test_closing_a_tab_returns_to_the_previous_one(win):
-    assert win.week_mode()  # the timesheet opens on the week
+    assert not win.week_mode()  # the timesheet opens on the table
     win.open_archive()
     archive = win.tabs.currentWidget()
     win.show_home()

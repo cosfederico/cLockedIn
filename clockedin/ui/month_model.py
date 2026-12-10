@@ -96,17 +96,21 @@ class MonthModel(QAbstractTableModel):
     # --- loading ---------------------------------------------------------------------------------------
     def load(self, year: int, month: int) -> None:
         self.beginResetModel()
-        self.year, self.month, self.now = year, month, today(self.conn)
+        self.year, self.month = year, month
+        self.rows = self._build()
+        self.endResetModel()
+
+    def _build(self) -> list:
+        self.now = today(self.conn)
         self.schedule, self.calendar = load_schedule(self.conn), Calendar.from_settings(self.conn)
         self.fm = formats(self.conn)
-        views = b.load_month(self.conn, year, month, self.schedule, self.calendar, self.now)
+        views = b.load_month(self.conn, self.year, self.month, self.schedule, self.calendar, self.now)
         flags = {}
         for r in self.conn.execute("SELECT date, status, source FROM segment WHERE date BETWEEN ? AND ? AND "
                                    "(status IN ('proposed', 'autofill_pending') OR source = 'autofill')",
                                    (views[0].date.isoformat(), views[-1].date.isoformat())):
             flags.setdefault(r['date'], set()).add(r['status'] if r['status'] != 'confirmed' else r['source'])
-        self.rows = [self._row(v, flags.get(v.date.isoformat(), set())) for v in views]
-        self.endResetModel()
+        return [self._row(v, flags.get(v.date.isoformat(), set())) for v in views]
 
     def _row(self, v, flags) -> DayRow:
         ds = de.day_segments(self.conn, v.date, self.schedule)
@@ -215,7 +219,10 @@ class MonthModel(QAbstractTableModel):
         return True
 
     def reload(self) -> None:
-        self.load(self.year, self.month)
+        """Same month, fresh data, updated in place: an editor open in the table (e.g. Tab moved it to the next
+        cell) stays valid, which a model reset would destroy."""
+        self.rows = self._build()
+        self.dataChanged.emit(self.index(0, 0), self.index(len(self.rows) - 1, len(COLUMNS) - 1))
         self.changed.emit()
 
     # --- totals ----------------------------------------------------------------------------------------
