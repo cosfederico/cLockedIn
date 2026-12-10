@@ -108,6 +108,12 @@ class MainWindow(QMainWindow):
         self.week.menu_requested.connect(self.week_menu)
 
         self._actions()
+        # Delete (Canc) on the selected day(s) asks to clear them; in the day panel it removes single intervals
+        self.act['clear'].setShortcut(QKeySequence.Delete)
+        self.act['clear'].setShortcutContext(Qt.WidgetShortcut)  # shown in menus; eventFilter does the work
+        for w in (self.view, self.week):
+            w.installEventFilter(self)
+        self.week.setFocusPolicy(Qt.StrongFocus)
         self.ribbon = self._ribbon()
         self.timesheet = self._timesheet_page()
         self.home = HomePage(conn, self)
@@ -509,6 +515,13 @@ class MainWindow(QMainWindow):
             self.statusBar().showMessage(self.tr('{n} documents saved in the archive').format(n=len(done)), 8000)
             self.home.select(('month', year, month))
             self.show_home()
+
+    def eventFilter(self, obj, event):
+        if (obj in (self.view, self.week) and event.type() == event.Type.KeyPress and event.key() == Qt.Key_Delete
+                and not (obj is self.view and self.view.state() == QAbstractItemView.EditingState)):
+            self.clear_day()
+            return True
+        return super().eventFilter(obj, event)
 
     def request_quit(self):
         if self.quit_handler:

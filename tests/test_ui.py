@@ -331,3 +331,13 @@ def test_pie_hours_and_percent(qapp):
     assert len(pie.items) == 2 and pie.text(90) == '1:30'  # empty slices are left out
     pie.set_percent(True)
     assert (pie.text(90), pie.text(30)) == ('75%', '25%')
+
+
+def test_delete_key_clears_the_selected_day(win):
+    from PySide6.QtTest import QTest
+    db.add_segment(win.conn, dt.date(2026, 6, 9), '09:00', '13:00', 'office', 'manual', now=TODAY)
+    win.show()
+    win.select_day(dt.date(2026, 6, 9))
+    win.view.setFocus()
+    QTest.keyClick(win.view, Qt.Key_Delete)  # question patched to Yes
+    assert not win.conn.execute("SELECT 1 FROM segment WHERE date = '2026-06-09'").fetchone()
