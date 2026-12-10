@@ -184,7 +184,7 @@ QToolTip {{ background: {surface}; color: {text}; border: 1px solid {border}; pa
 #RibbonTabs::tab {{ background: transparent; border: none; padding: 7px 14px 6px 14px; margin: 0 2px;
                     color: {muted}; font-weight: 500; }}
 #RibbonTabs::tab:hover {{ color: {text}; }}
-#RibbonTabs::tab:selected {{ color: {accent}; border-bottom: 3px solid {accent}; font-weight: 600; }}
+#RibbonTabs::tab:selected {{ color: {accent}; border-bottom: 3px solid {accent}; }}
 #FileButton {{ background: {accent}; color: {accent_text}; border: none; border-radius: 4px; padding: 5px 16px;
                font-weight: 600; margin: 4px 6px 4px 8px; }}
 #FileButton:hover {{ background: {accent_hover}; }}
@@ -212,7 +212,7 @@ QToolTip {{ background: {surface}; color: {text}; border: 1px solid {border}; pa
                            margin: 0 2px 0 0; color: {muted}; min-width: 90px; }}
 #DocTabs > QTabBar::tab:hover {{ background: {hover}; color: {text}; }}
 #DocTabs > QTabBar::tab:selected {{ background: {surface}; color: {text}; border-color: {border};
-                                    font-weight: 600; margin-bottom: -1px; }}
+                                    margin-bottom: -1px; }}
 #DocTabs > QTabBar::close-button {{ subcontrol-position: right; }}
 
 /* --- surfaces ----------------------------------------------------------------------------------------------- */
@@ -258,8 +258,9 @@ QPushButton {{ background: {surface}; border: 1px solid {strong}; border-radius:
 QPushButton:hover {{ background: {hover}; }}
 QPushButton:pressed {{ background: {pressed}; }}
 QPushButton:disabled {{ color: {faint}; border-color: {border}; }}
+/* no font-weight on states (:default, :selected): Qt sizes widgets with the plain font, bold text would be cut */
 QPushButton:default, QPushButton[accent="true"] {{ background: {accent}; color: {accent_text};
-                                                   border-color: {accent}; font-weight: 600; }}
+                                                   border-color: {accent}; }}
 QPushButton:default:hover, QPushButton[accent="true"]:hover {{ background: {accent_hover}; }}
 QPushButton[flat="true"] {{ border-color: transparent; background: transparent; color: {accent}; }}
 QPushButton[flat="true"]:hover {{ background: {accent_soft}; }}
@@ -284,7 +285,7 @@ QComboBox QAbstractItemView {{ background: {surface}; border: 1px solid {border}
 QCheckBox {{ spacing: 8px; }}
 QTabWidget::pane {{ border: 1px solid {border}; border-radius: 6px; background: {surface}; top: -1px; }}
 QTabBar::tab {{ padding: 6px 14px; border: none; color: {muted}; background: transparent; }}
-QTabBar::tab:selected {{ color: {text}; border-bottom: 2px solid {accent}; font-weight: 600; }}
+QTabBar::tab:selected {{ color: {text}; border-bottom: 2px solid {accent}; }}
 QTabBar::tab:hover {{ color: {text}; }}
 QTableView, QTableWidget, QTreeView, QTreeWidget, QListWidget, QTextBrowser {{
     background: {surface}; border: 1px solid {border}; border-radius: 6px; gridline-color: {border};
