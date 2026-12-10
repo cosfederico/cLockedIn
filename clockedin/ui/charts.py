@@ -4,7 +4,7 @@ a legend when there is more than one thing to tell apart, and the exact value on
 Colours come from the theme: chart_a (blue, the main series or 'more than the contract') and chart_b (orange,
 'less than the contract'); both validated for colour-blind separation and contrast in light and dark mode."""
 from PySide6.QtCore import QPointF, QRectF, Qt
-from PySide6.QtGui import QFont, QFontMetricsF, QPainter, QPen
+from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen
 from PySide6.QtWidgets import QSizePolicy, QToolTip, QWidget
 
 from clockedin.model import fmt_hours
@@ -115,39 +115,92 @@ class BarChart(QWidget):
         QToolTip.hideText()
 
 
-class HBarChart(QWidget):
-    """Horizontal bars, one per named thing, value written at the end (single series: one colour, no legend)."""
-    ROW = 26
+class PieChart(QWidget):
+    """A ring of slices in a fixed order (the colour stays with the thing it stands for), the total in the middle and
+    a legend that names every slice with its value, in hours or as a percentage (set_percent)."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
-        self.items: list[tuple[str, int]] = []
+        self.items: list[tuple[str, int, QColor]] = []
+        self.percent = False
+        self.setMinimumHeight(200)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
+        self.setMouseTracking(True)
 
-    def set_data(self, items: list[tuple[str, int]]) -> None:
-        self.items = items
-        self.setFixedHeight(max(1, len(items)) * self.ROW + 8)
+    def set_data(self, items: list[tuple[str, int, QColor]]) -> None:
+        self.items = [i for i in items if i[1] > 0]
+        self.setFixedHeight(max(200, 28 * len(self.items) + 20))
         self.update()
+
+    def set_percent(self, on: bool) -> None:
+        self.percent = on
+        self.update()
+
+    def total(self) -> int:
+        return sum(m for _, m, _ in self.items)
+
+    def text(self, minutes: int) -> str:
+        return f'{minutes / self.total() * 100:.0f}%' if self.percent else fmt_hours(minutes)
+
+    def _ring(self) -> QRectF:
+        side = min(self.height() - 16, self.width() * 0.45)
+        return QRectF(8, (self.height() - side) / 2, side, side)
 
     def paintEvent(self, _):
         if not self.items:
             return
         p = QPainter(self)
         p.setRenderHint(QPainter.Antialiasing)
+        ring, total = self._ring(), self.total()
+        angle = 90 * 16  # from 12 o'clock, clockwise
+        p.setPen(QPen(theme.color('surface'), 2))  # a thin gap between slices
+        for _, minutes, color in self.items:
+            span = -round(minutes / total * 360 * 16)
+            p.setBrush(color)
+            p.drawPie(ring, angle, span)
+            angle += span
+        hole = ring.adjusted(ring.width() * 0.22, ring.height() * 0.22, -ring.width() * 0.22, -ring.height() * 0.22)
+        p.setPen(Qt.NoPen)
+        p.setBrush(theme.color('surface'))
+        p.drawEllipse(hole)
+        big = QFont(self.font())
+        big.setPointSizeF(self.font().pointSizeF() * 1.35)
+        big.setBold(True)
+        p.setFont(big)
+        p.setPen(theme.color('text'))
+        p.drawText(hole.adjusted(0, -10, 0, -10), Qt.AlignCenter, fmt_hours(total))
+        p.setFont(self.font())
+        p.setPen(theme.color('muted'))
+        p.drawText(hole.adjusted(0, 22, 0, 22), Qt.AlignCenter, self.tr('total'))
         metrics = QFontMetricsF(self.font())
-        label_w = min(self.width() * 0.4, max(metrics.horizontalAdvance(n) for n, _ in self.items) + 12)
-        value_w = max(metrics.horizontalAdvance(fmt_hours(v)) for _, v in self.items) + 12
-        top = max(v for _, v in self.items) or 1
-        for i, (name, value) in enumerate(self.items):
-            row = QRectF(0, 4 + i * self.ROW, self.width(), self.ROW)
-            p.setPen(theme.color('text'))
-            p.drawText(QRectF(0, row.top(), label_w - 8, row.height()), Qt.AlignRight | Qt.AlignVCenter,
-                       metrics.elidedText(name, Qt.ElideRight, label_w - 8))
-            span = (self.width() - label_w - value_w) * value / top
+        left = ring.right() + 24
+        value_w = max(metrics.horizontalAdvance(self.text(m)) for _, m, _ in self.items) + 4
+        top = (self.height() - 28 * len(self.items)) / 2
+        for i, (name, minutes, color) in enumerate(self.items):  # legend: swatch, name, value
+            y = top + i * 28
             p.setPen(Qt.NoPen)
-            p.setBrush(theme.color('chart_a'))
-            p.drawRoundedRect(QRectF(label_w, row.top() + 6, max(span, 2), row.height() - 12), 4, 4)
-            p.setPen(theme.color('muted'))
-            p.drawText(QRectF(label_w + span + 6, row.top(), value_w, row.height()), Qt.AlignLeft | Qt.AlignVCenter,
-                       fmt_hours(value))
+            p.setBrush(color)
+            p.drawRoundedRect(QRectF(left, y + 8, 12, 12), 3, 3)
+            p.setPen(theme.color('text'))
+            name_w = self.width() - left - 22 - value_w - 8
+            p.drawText(QRectF(left + 20, y, name_w, 28), Qt.AlignLeft | Qt.AlignVCenter,
+                       metrics.elidedText(name, Qt.ElideRight, name_w))
+            p.drawText(QRectF(self.width() - value_w - 4, y, value_w, 28), Qt.AlignRight | Qt.AlignVCenter,
+                       self.text(minutes))
         p.end()
+
+    def mouseMoveEvent(self, event):
+        import math
+        ring, pos = self._ring(), event.position()
+        dx, dy = pos.x() - ring.center().x(), ring.center().y() - pos.y()
+        if not self.items or math.hypot(dx, dy) > ring.width() / 2 or math.hypot(dx, dy) < ring.width() * 0.28:
+            QToolTip.hideText()
+            return
+        clockwise = (90 - math.degrees(math.atan2(dy, dx))) % 360  # degrees from 12 o'clock
+        acc, total = 0.0, self.total()
+        for name, minutes, _ in self.items:
+            acc += minutes / total * 360
+            if clockwise <= acc:
+                QToolTip.showText(event.globalPosition().toPoint(),
+                                  f'{name}: {fmt_hours(minutes)} ({minutes / total * 100:.0f}%)', self)
+                return

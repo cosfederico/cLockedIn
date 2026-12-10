@@ -308,7 +308,7 @@ The look and the organisation follow familiar Office and Acrobat patterns (`cloc
   much of the note as fits (cut with …); a line marks the current time.
 - **Hours report on the year page** (`home.py`, `charts.py`): below the month tiles, your usual arrival and
   departure, days worked, longest day, holiday and sick days, leave hours; hours worked per month against the
-  contract, balance per month, extra hours by activity, the month-by-month table; *Export CSV* and *Save to
+  contract, balance per month, extra hours by activity (a ring chart in hours or %), the month-by-month table; *Export CSV* and *Save to
   archive*. *Documents → Hours report* opens it.
 - **Structured inputs** (`widgets.py`): hours are time ranges of two time fields with add/remove buttons (week,
   variations, special schedule; *Copy Monday to Tuesday–Friday*), the holiday country is a list of countries by

@@ -12,7 +12,6 @@ from clockedin.docs.build_docx import FULL_ABSENCE, schedule_intervals
 from clockedin.fmt import formats
 from clockedin.model import DAY, to_interval, to_min
 from clockedin.rules import default_kind
-from clockedin.ui.day_panel import ACTIVITY_COLORS
 from clockedin.ui.dialogs import ACTIVITIES, ACTIVITY_ICONS
 from clockedin.ui.month_model import KIND_TEXT, tr, weekday
 
@@ -214,7 +213,7 @@ class WeekView(QWidget):
 
     def _paint_block(self, p: QPainter, rect: QRectF, seg: dict, fm):
         """A coloured card: icon and activity on top, then the time, then as much of the note as fits."""
-        color = QColor(ACTIVITY_COLORS.get(seg['activity'], QColor(120, 120, 120)))
+        color = theme.activity_color(seg['activity'])
         confirmed = seg['status'] == 'confirmed' and seg['end']
         fill = QColor(color)
         if not confirmed:
@@ -223,7 +222,7 @@ class WeekView(QWidget):
         p.setBrush(QBrush(fill))
         p.drawRoundedRect(rect, 5, 5)
         p.fillRect(QRectF(rect.left(), rect.top() + 2, 3, rect.height() - 4), color.darker(150))  # accent edge
-        ink = QColor('#FFFFFF') if confirmed else theme.color('text')
+        ink = theme.ink_on(color) if confirmed else theme.color('text')
         inner = rect.adjusted(7, 2, -4, -2)
         metrics = QFontMetricsF(self.font())
         line = metrics.height()

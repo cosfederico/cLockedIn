@@ -12,11 +12,10 @@ from clockedin.db import today
 from clockedin.docs.build_docx import schedule_intervals
 from clockedin.fmt import formats
 from clockedin.model import DAY, to_interval, to_min
+from clockedin.ui import theme
 from clockedin.ui.dialogs import ACTIVITIES, SegmentDialog
 from clockedin.ui.month_model import weekday
 
-ACTIVITY_COLORS = {'office': QColor('#2F6FDE'), 'remote': QColor('#0F9D8A'), 'phone_call': QColor('#E07B12'),
-                   'in_person_meeting': QColor('#7B4FD6'), 'online_meeting': QColor('#D6457E')}
 
 
 class TimelineBar(QWidget):
@@ -43,7 +42,7 @@ class TimelineBar(QWidget):
         for s, e in self.schedule:
             p.drawRect(QRectF(x(s), 2, x(e) - x(s), h - 4))
         for s, e, activity, confirmed in self.blocks:
-            color = ACTIVITY_COLORS.get(activity, QColor(120, 120, 120))
+            color = theme.activity_color(activity)
             p.setPen(QPen(color.darker(), 1, Qt.SolidLine if confirmed else Qt.DotLine))
             p.setBrush(QBrush(color if confirmed else color.lighter(160)))
             p.drawRect(QRectF(x(s), 6, max(2.0, x(e) - x(s)), h - 12))
@@ -78,7 +77,6 @@ class DayPanel(QWidget):
         self.btn_add, self.btn_edit = QPushButton(self.tr('Add…')), QPushButton(self.tr('Edit…'))
         self.btn_del, self.btn_ok = QPushButton(self.tr('Delete')), QPushButton(self.tr('Confirm'))
         self.btn_ok.setToolTip(self.tr('Accept a proposed or automatically filled interval'))
-        from clockedin.ui import theme
         for b, slot, icon in ((self.btn_add, self.add, 'add'), (self.btn_edit, self.edit, 'edit'),
                               (self.btn_del, self.delete, 'delete'), (self.btn_ok, self.confirm, 'check')):
             b.setIcon(theme.icon(icon, 'text', 18))

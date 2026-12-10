@@ -281,7 +281,7 @@ class HomePage(QWidget):
 
     def _report(self, year: int, months: list, total):
         """The hours report as a dashboard: how the year went, month by month, and where the extra time went."""
-        from clockedin.ui.charts import BarChart, HBarChart
+        from clockedin.ui.charts import BarChart, PieChart
         head = QHBoxLayout()
         self.report_title = label(tr('Hours report'), 'H1')
         head.addWidget(self.report_title)
@@ -336,13 +336,33 @@ class HomePage(QWidget):
         lay.addWidget(balance)
         grid.addWidget(card, 0, 1)
         card, lay = self._card()
-        lay.addWidget(label(tr('Extra hours by activity'), 'H2'))
+        top = QHBoxLayout()
+        top.addWidget(label(tr('Extra hours by activity'), 'H2'))
+        top.addStretch()
         if ins.extra_by_activity:
-            bars = HBarChart()
             from clockedin.ui.dialogs import ACTIVITIES
-            bars.set_data([(tr(ACTIVITIES.get(k, k)), v) for k, v in ins.extra_by_activity.items()])
-            lay.addWidget(bars)
+            pie = PieChart()
+            order = [k for k in theme.ACTIVITY_ORDER if k in ins.extra_by_activity] + \
+                [k for k in ins.extra_by_activity if k not in theme.ACTIVITY_ORDER]
+            pie.set_data([(tr(ACTIVITIES.get(k, k)), ins.extra_by_activity[k], theme.activity_color(k)) for k in order])
+            seg = QWidget()
+            seg.setObjectName('Segment')
+            sl = QHBoxLayout(seg)
+            sl.setContentsMargins(0, 0, 0, 0)
+            sl.setSpacing(0)
+            for text, percent in ((tr('Hours'), False), ('%', True)):
+                b = QToolButton()
+                b.setText(text)
+                b.setCheckable(True)
+                b.setAutoExclusive(True)
+                b.setChecked(not percent)
+                b.toggled.connect(lambda on, percent=percent: on and pie.set_percent(percent))
+                sl.addWidget(b)
+            top.addWidget(seg)
+            lay.addLayout(top)
+            lay.addWidget(pie)
         else:
+            lay.addLayout(top)
             lay.addWidget(label(tr('No extra time this year.'), 'Muted'))
         lay.addStretch()
         grid.addWidget(card, 1, 0)

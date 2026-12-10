@@ -318,3 +318,13 @@ def test_autofill_one_day_and_panel_delete(win):
     win.load(2026, 6, select=dt.date(2026, 6, 20))  # a Saturday
     win.autofill_day()
     assert win.statusBar().currentMessage().startswith('20/06/2026: nothing to fill')
+
+
+def test_pie_hours_and_percent(qapp):
+    from PySide6.QtGui import QColor
+    from clockedin.ui.charts import PieChart
+    pie = PieChart()
+    pie.set_data([('Office', 90, QColor('blue')), ('Calls', 30, QColor('orange')), ('None', 0, QColor('red'))])
+    assert len(pie.items) == 2 and pie.text(90) == '1:30'  # empty slices are left out
+    pie.set_percent(True)
+    assert (pie.text(90), pie.text(30)) == ('75%', '25%')

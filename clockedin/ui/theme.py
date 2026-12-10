@@ -23,6 +23,14 @@ DARK = dict(canvas='#202020', surface='#2B2B2B', alt='#272727', hover='#343434',
             good='#8CCB9F', good_soft='#2A372E', shadow='#00000088', page='#1A1A1A',
             chart_a='#4A9FF0', chart_b='#D27A1E')
 
+# one colour per activity everywhere (week view, day bar, charts), in this fixed order; validated for colour-blind
+# separation between neighbours (also last-to-first, as in a pie) in both themes
+ACTIVITY_ORDER = ('office', 'phone_call', 'remote', 'in_person_meeting', 'online_meeting')
+LIGHT.update(act_office='#257DE0', act_phone_call='#F47230', act_remote='#00B894', act_in_person_meeting='#F2A600',
+             act_online_meeting='#EE7FAC')
+DARK.update(act_office='#338CED', act_phone_call='#E76624', act_remote='#00A888', act_in_person_meeting='#D28E05',
+            act_online_meeting='#E24D8B')
+
 ICONS = dict(home='E80F', calendar='E787', clock='E823', add='E710', delete='E74D', edit='E70F', save='E74E',
              save_as='E792', download='E896', folder='E8B7', open_file='E8E5', document='E8A5', pdf='EA90',
              eye='E890', search='E721', settings='E713', refresh='E72C', prev='E76B', next='E76C', history='E81C',
@@ -44,6 +52,16 @@ def tokens() -> dict:
 
 def color(name: str) -> QColor:
     return QColor(_tokens[name]) if name in _tokens else QColor(name)
+
+
+def activity_color(key: str) -> QColor:
+    return color(f'act_{key}') if f'act_{key}' in _tokens else color('faint')
+
+
+def ink_on(fill: QColor) -> QColor:
+    """Readable text colour on a filled shape: near-black on light fills, white on dark ones."""
+    lum = 0.2126 * fill.redF() ** 2.2 + 0.7152 * fill.greenF() ** 2.2 + 0.0722 * fill.blueF() ** 2.2
+    return QColor('#1A1A1A') if lum > 0.3 else QColor('#FFFFFF')
 
 
 def is_dark() -> bool:
