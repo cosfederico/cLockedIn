@@ -356,3 +356,9 @@ documents; they are never committed:
 - `tests/local/` (git-ignored): private tests on your own documents.
 
 Tests that need a missing fixture are skipped.
+
+## License
+
+cLockedIn is free software: you can redistribute it and/or modify it under the terms of the
+[GNU General Public License](LICENSE) as published by the Free Software Foundation, version 3 or (at your option)
+any later version. It comes without any warranty.

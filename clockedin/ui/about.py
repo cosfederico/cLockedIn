@@ -142,12 +142,13 @@ class AboutDialog(QDialog):
         version.setObjectName('Muted')
         col.addWidget(version)
         about = QLabel(self.tr('Working hours, extra hours and absences, and the monthly timesheets made from them. '
-                               'Free and open source.'))
+                               'Free software under the GNU GPL v3 or later.'))
         about.setWordWrap(True)
         col.addWidget(about)
         links = QLabel(f'<a href="{updates.PROJECT_PAGE}">{self.tr("Project on GitHub")}</a> · '
                        f'<a href="{updates.PROJECT_PAGE}/issues">{self.tr("Report a problem")}</a> · '
-                       f'<a href="{updates.RELEASES_PAGE}">{self.tr("All releases")}</a>')
+                       f'<a href="{updates.RELEASES_PAGE}">{self.tr("All releases")}</a> · '
+                       f'<a href="{updates.PROJECT_PAGE}/blob/main/LICENSE">{self.tr("License")}</a>')
         links.setOpenExternalLinks(True)
         col.addWidget(links)
         head.addLayout(col, 1)

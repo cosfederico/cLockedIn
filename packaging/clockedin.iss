@@ -22,6 +22,7 @@ PrivilegesRequired=lowest
 OutputDir={#OutputDir}
 OutputBaseFilename=cLockedIn-{#AppVersion}-setup
 SetupIconFile={#IconFile}
+LicenseFile=..\LICENSE
 UninstallDisplayIcon={app}\cLockedIn.exe
 Compression=lzma2
 SolidCompression=yes
