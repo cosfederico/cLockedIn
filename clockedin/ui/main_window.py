@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QFile
 from clockedin import day_edit as de
 from clockedin import db
 from clockedin.archive import store
-from clockedin.docs.pdf import PdfUnavailable, find_soffice
+from clockedin.docs.pdf import find_soffice
 from clockedin.db import today
 from clockedin.db import get_setting, set_setting
 from clockedin.importers import common
@@ -23,6 +23,7 @@ from clockedin.ui import theme
 from clockedin.ui.calendar_view import WeekView
 from clockedin.ui import doc_actions as da
 from clockedin.ui.doc_actions import kind_label
+from clockedin.ui.generator import Generator
 from clockedin.ui.home import HomePage, month_name
 from clockedin.ui.home import tr as tr_home
 from clockedin.ui.preview import DocumentPreview
@@ -108,6 +109,11 @@ class MainWindow(QMainWindow):
         self.week.add_requested.connect(self.add_extra_at)
         self.week.menu_requested.connect(self.week_menu)
 
+        self.generator = Generator(conn, self)
+        self.generator.started.connect(self._generation_started)
+        self.generator.finished.connect(self._generation_finished)
+        QApplication.instance().aboutToQuit.connect(self.generator.wait)
+        self._open_when_done: dict = {}
         self._actions()
         # Delete (Canc) on the selected day(s) asks to clear them; in the day panel it removes single intervals
         self.act['clear'].setShortcut(QKeySequence.Delete)
@@ -475,49 +481,54 @@ class MainWindow(QMainWindow):
         return QMessageBox.question(self, self.tr('Generate'), self.tr('This month has entries to check:') +
                                     f'\n\n{shown}\n\n' + self.tr('Export anyway?')) == QMessageBox.Yes
 
-    def _export(self, kind, variant, year, month, fmt) -> Path | None:
-        QApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
-            return store.export(self.conn, kind, year, month, fmt, variant)
-        except (ValueError, PdfUnavailable, OSError, LookupError) as e:
-            QApplication.restoreOverrideCursor()
-            QMessageBox.warning(self, self.tr('Generate'), tr_error(e))
-            return None
-        finally:
-            if QApplication.overrideCursor():
-                QApplication.restoreOverrideCursor()
-
     def _formats(self) -> list[str]:
         """Word always; PDF too when LibreOffice is there."""
         return ['docx'] + (['pdf'] if find_soffice(get_setting(self.conn, 'pdf.soffice_path')) else [])
 
-    def generate(self, kind: str, variant: str, year: int, month: int, fmt: str | None = None, draft_tab=None):
-        """Generate one sheet into the archive (Word and PDF unless `fmt` says otherwise) and show it."""
-        if not self._export_gate(year, month):
+    def generate(self, kind: str, variant: str, year: int, month: int, fmt: str | None = None, draft_tab=None,
+                 gate: bool = True):
+        """Make one sheet into the archive (Word and PDF unless `fmt` says otherwise), in the background."""
+        if gate and not self._export_gate(year, month):
             return
-        paths = [p for f in ([fmt] if fmt else self._formats()) if (p := self._export(kind, variant, year, month, f))]
-        if not paths:
-            return
-        path = paths[-1]  # the PDF when there is one: it previews exactly as printed
-        if draft_tab is not None and self.tabs.indexOf(draft_tab) >= 0:
-            self.close_tab(self.tabs.indexOf(draft_tab))
-        self.statusBar().showMessage(self.tr('Saved in the archive: ') + str(path), 8000)
-        self.documents_changed()
-        doc = self.conn.execute("SELECT * FROM document WHERE path = ? AND status != 'superato'", (str(path),)).fetchone()
-        if doc:
-            self.preview_document(doc)
+        if draft_tab is not None:
+            self._open_when_done[(kind, variant, year, month)] = draft_tab
+        if not self.generator.submit(kind, variant, year, month, [fmt] if fmt else self._formats()):
+            self.statusBar().showMessage(self.tr('Already being generated…'), 4000)
 
     def generate_all(self, year: int, month: int, fmt: str | None = None):
         """The three sheets for the employer, in one go (Word and PDF unless `fmt` says otherwise)."""
         if not self._export_gate(year, month):
             return
-        done = [p for kind, variant in (('contratto', 'employer'), ('reale', 'employer'), ('dettaglio', 'employer'))
-                for f in ([fmt] if fmt else self._formats()) if (p := self._export(kind, variant, year, month, f))]
+        for kind in ('contratto', 'reale', 'dettaglio'):
+            self.generate(kind, 'employer', year, month, fmt, gate=False)
+
+    def _generation_started(self, key: tuple):
+        self.statusBar().showMessage(self.tr('Generating {name}…').format(name=self._sheet_name(key)))
+        self.home.update_spinners()
+
+    def _generation_finished(self, key: tuple, result):
+        self.generator.forget(key)
+        self.home.update_spinners()
+        draft_tab = self._open_when_done.pop(key, None)
+        if isinstance(result, Exception):
+            self.statusBar().clearMessage()
+            QMessageBox.warning(self, self.tr('Generate'), self._sheet_name(key) + '\n\n' + tr_error(result))
+            return
+        self.statusBar().showMessage(self.tr('{name} saved in the archive').format(name=self._sheet_name(key)), 8000)
         self.documents_changed()
-        if done:
-            self.statusBar().showMessage(self.tr('{n} documents saved in the archive').format(n=len(done)), 8000)
-            self.home.select(('month', year, month))
-            self.show_home()
+        if draft_tab is not None:  # saved from its preview: show the real file in its place
+            if self.tabs.indexOf(draft_tab) >= 0:
+                self.close_tab(self.tabs.indexOf(draft_tab))
+            doc = self.conn.execute("SELECT * FROM document WHERE path = ? AND status != 'superato'",
+                                    (str(result[-1]),)).fetchone()
+            if doc:
+                self.preview_document(doc)
+
+    def _sheet_name(self, key: tuple) -> str:
+        from clockedin.ui.home import SHEETS
+        kind, variant, year, month = key
+        name = next((tr_home(t) for k, v, t, _ in SHEETS if (k, v) == (kind, variant)), kind)
+        return f'{name} · {month_name(month)} {year}'
 
     def delete_documents(self, docs):
         """Delete files from the archive (to the Recycle Bin); their open previews close."""

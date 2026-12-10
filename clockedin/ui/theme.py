@@ -113,6 +113,35 @@ def icon(name: str, tint: str = 'text', size: int = 32) -> QIcon:
     return QIcon(_Glyph(chr(int(ICONS[name], 16)), tint))
 
 
+def spin(button, name: str = 'refresh', tint: str = 'text', size: int = 18) -> None:
+    """Turn a button's icon round and round (work in progress) until stop_spin() or the button goes away."""
+    from PySide6.QtCore import QTimer
+    from PySide6.QtGui import QTransform
+    if getattr(button, '_spin', None):
+        return
+    base = icon(name, tint).pixmap(size * 2, size * 2)
+    state = {'angle': 0}
+
+    def turn():
+        state['angle'] = (state['angle'] + 30) % 360
+        pm = base.transformed(QTransform().rotate(state['angle']), Qt.SmoothTransformation)
+        side = base.width()
+        pm = pm.copy((pm.width() - side) // 2, (pm.height() - side) // 2, side, side)  # keep it centred
+        button.setIcon(QIcon(pm))
+    timer = QTimer(button)
+    timer.timeout.connect(turn)
+    timer.start(60)
+    button._spin = (timer, button.icon())
+
+
+def stop_spin(button) -> None:
+    spinning = getattr(button, '_spin', None)
+    if spinning:
+        spinning[0].stop()
+        button.setIcon(spinning[1])
+        button._spin = None
+
+
 def system_dark() -> bool:
     app = QApplication.instance()
     return bool(app) and app.styleHints().colorScheme() == Qt.ColorScheme.Dark

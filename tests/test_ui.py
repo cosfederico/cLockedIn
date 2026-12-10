@@ -238,7 +238,8 @@ def test_home_library_generate_and_preview(win, monkeypatch):
     home.select(('month', 2026, 6))
     win.generate('reale', 'employer', 2026, 6, 'docx')
     doc = win.conn.execute("SELECT * FROM document WHERE kind = 'reale'").fetchone()
-    assert doc and doc['month'] == 6
+    assert doc and doc['month'] == 6 and win.tabs.currentWidget() is home  # made in the background: you stay put
+    win.preview_document(doc)
     tab = win.tabs.currentWidget()
     assert isinstance(tab, DocumentPreview) and tab.path.name.endswith('_Reale.docx') and tab.doc['id'] == doc['id']
     win.preview_document(doc)  # already open: the same tab, not a second one
@@ -352,7 +353,36 @@ def test_delete_generated_files(win, monkeypatch):
     win.generate('contratto', 'employer', 2026, 6, 'docx')
     docs = list(win.conn.execute('SELECT * FROM document'))
     paths = [Path(d['path']) for d in docs]
-    assert win.tabs.count() == 4  # Home, Timesheet and the two previews opened by generate
+    for d in docs:
+        win.preview_document(d)
+    assert win.tabs.count() == 4  # Home, Timesheet and the two previews
     win.delete_documents(docs)  # question patched to Yes
     assert not any(p.exists() for p in paths) and not win.conn.execute('SELECT 1 FROM document').fetchone()
     assert win.tabs.count() == 2  # their previews closed
+
+
+
+def test_generation_in_the_background(qapp, tmp_path, monkeypatch):
+    """With a database file the sheet is made on a worker thread: the button spins meanwhile, the app keeps
+    working, and the result lands in the archive."""
+    import time
+    import clockedin.ui.main_window as main_window
+    from clockedin.app import ensure_defaults
+    monkeypatch.setattr(QMessageBox, 'question', lambda *a, **k: QMessageBox.Yes)
+    conn = db.connect(str(tmp_path / 'c.db'))
+    ensure_defaults(conn)
+    db.set_setting(conn, 'user.surname', 'ROSSI')
+    db.set_setting(conn, 'archive.root', str(tmp_path / 'Archivio'))
+    w = main_window.MainWindow(conn)
+    w.home.select(('month', 2026, 6))
+    w.generate('reale', 'employer', 2026, 6, 'docx')
+    key = ('reale', 'employer', 2026, 6)
+    assert w.generator.busy(key) and w.home._gen_buttons[key]._spin  # queued: the button turns
+    deadline = time.time() + 20
+    while w.generator.busy(key) and time.time() < deadline:
+        qapp.processEvents()
+        time.sleep(0.02)
+    assert not w.generator.busy(key)
+    assert conn.execute("SELECT count(*) FROM document WHERE kind = 'reale'").fetchone()[0] == 1
+    assert not getattr(w.home._gen_buttons[key], '_spin', None)  # the page was rebuilt: a still button
+    w.close()

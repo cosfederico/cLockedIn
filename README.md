@@ -291,7 +291,7 @@ The look and the organisation follow familiar Office and Acrobat patterns (`cloc
   and the recent files. A *year* shows twelve month tiles (balance, files, out-of-date files, missing days,
   proposals; months before you started tracking are *Not tracked*). A *month* shows its figures, one card per
   document (up to date / data changed since / not generated yet; preview, generate or regenerate — one click makes
-  the Word file and the PDF —, save a copy, open, show in folder, mark final or sent, delete, edit the data) and every file with all its versions
+  the Word file and the PDF in the background while the button turns, the app stays usable —, save a copy, open, show in folder, mark final or sent, delete, edit the data) and every file with all its versions
   (right-click: restore an older version, restore the month data a file was made from, or delete; Delete removes
   the selected files — they go to the Recycle Bin).
 - **Preview tabs** (`preview.py`): pages drawn with PDFium (`pypdfium2`, free), zoom (Ctrl+wheel), fit to width,

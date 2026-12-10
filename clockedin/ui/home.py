@@ -157,7 +157,19 @@ class HomePage(QWidget):
         lay.addWidget(split)
         self.place = ('home',)
         self._lists: dict = {}  # file lists on the page -> their selected documents
+        self._gen_buttons: dict = {}  # (kind, variant, year, month) or ('all', year, month) -> button
         self.refresh()
+
+    def update_spinners(self):
+        """Generate buttons turn while their sheet is being made in the background."""
+        jobs = getattr(getattr(self.main, 'generator', None), 'jobs', set())
+        for key, button in self._gen_buttons.items():
+            busy = any(j[2:] == key[1:] for j in jobs) if key[0] == 'all' else key in jobs
+            if busy:
+                theme.spin(button, 'refresh')
+                button.setToolTip(tr('Generating…'))
+            else:
+                theme.stop_spin(button)
 
     def eventFilter(self, obj, event):
         if event.type() == event.Type.KeyPress and event.key() == Qt.Key_Delete and obj in self._lists:
@@ -210,6 +222,7 @@ class HomePage(QWidget):
     def show_place(self, place):
         self.place = tuple(place)
         self._lists.clear()
+        self._gen_buttons.clear()
         clear(self.body)
         kind = self.place[0]
         if kind == 'home':
@@ -221,6 +234,7 @@ class HomePage(QWidget):
         else:
             self._month(*self.place[1:])
         self.body.addStretch()
+        self.update_spinners()
 
     # --- pages --------------------------------------------------------------------------------------------
     def _header(self, title: str, subtitle: str = '') -> QHBoxLayout:
@@ -489,6 +503,7 @@ class HomePage(QWidget):
         gen = QPushButton(theme.icon('add', 'text', 20), tr('Generate all'))
         gen.setToolTip(tr('Contract, Real and Detail, as Word and PDF'))
         gen.clicked.connect(lambda: self.main.generate_all(year, month))
+        self._gen_buttons[('all', year, month)] = gen
         head.addWidget(gen)
         edit = QPushButton(theme.icon('edit', 'accent_text', 20), tr('Edit data'))
         edit.setProperty('accent', True)
@@ -580,6 +595,7 @@ class HomePage(QWidget):
             gen.setToolTip(tr('Word and PDF (PDF needs LibreOffice)') if not find_soffice(
                 get_setting(self.conn, 'pdf.soffice_path')) else tr('Word and PDF'))
             gen.clicked.connect(lambda _=False, k=kind, v=variant: self.main.generate(k, v, year, month))
+            self._gen_buttons[(kind, variant, year, month)] = gen
             buttons.addWidget(gen)
             if doc is not None:
                 save = QToolButton()
