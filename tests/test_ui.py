@@ -386,3 +386,18 @@ def test_generation_in_the_background(qapp, tmp_path, monkeypatch):
     assert conn.execute("SELECT count(*) FROM document WHERE kind = 'reale'").fetchone()[0] == 1
     assert not getattr(w.home._gen_buttons[key], '_spin', None)  # the page was rebuilt: a still button
     w.close()
+
+
+def test_closing_a_tab_returns_to_the_previous_one(win):
+    assert win.week_mode()  # the timesheet opens on the week
+    win.open_archive()
+    archive = win.tabs.currentWidget()
+    win.show_home()
+    win.preview_draft('reale', 'employer', 2026, 6)
+    win.close_tab(win.tabs.currentIndex())
+    assert win.tabs.currentWidget() is win.home  # not the neighbouring tab
+    win.tabs.setCurrentWidget(archive)
+    win.show_timesheet()
+    win.tabs.setCurrentWidget(archive)
+    win.close_tab(win.tabs.currentIndex())
+    assert win.tabs.currentWidget() is win.timesheet

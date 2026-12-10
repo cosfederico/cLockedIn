@@ -129,6 +129,7 @@ class MainWindow(QMainWindow):
         self.tabs.setTabsClosable(True)
         self.tabs.setMovable(True)
         self.tabs.tabCloseRequested.connect(self.close_tab)
+        self._recent: list = []  # tabs from least to most recently shown
         self.tabs.currentChanged.connect(self._tab_changed)
         for widget, icon, text in ((self.home, 'home', self.tr('Home')), (self.timesheet, 'table', self.tr('Timesheet'))):
             i = self.tabs.addTab(widget, theme.icon(icon, 'accent', 20), text)
@@ -148,7 +149,11 @@ class MainWindow(QMainWindow):
         self.statusBar().addPermanentWidget(self.totals)
         self.resize(1440, 880)
         self.go_today()
+        self.stack.setCurrentWidget(self.week)  # the timesheet opens on the week; Table is one click away
+        self.act['week'].setChecked(True)
+        self.refresh_side()
         self.tabs.setCurrentWidget(self.home)
+        self._recent = [self.home]
 
     # --- building blocks ---------------------------------------------------------------------------------------
     def _act(self, name: str, text: str, icon: str, slot, shortcut: str | None = None, tip: str | None = None,
@@ -390,6 +395,11 @@ class MainWindow(QMainWindow):
 
     # --- tabs -------------------------------------------------------------------------------------------------
     def _tab_changed(self, i: int):
+        w = self.tabs.widget(i)
+        if w in self._recent:
+            self._recent.remove(w)
+        if w is not None:
+            self._recent.append(w)  # tab history: closing a tab returns to the one used before
         if self.tabs.widget(i) is self.home:
             self.home.refresh()
         elif self.tabs.widget(i) is self.timesheet:
@@ -407,7 +417,17 @@ class MainWindow(QMainWindow):
             return
         if isinstance(w, DocumentPreview):
             w.close_file()
+        if w in self._recent:
+            self._recent.remove(w)
+        back = next((x for x in reversed(self._recent) if self.tabs.indexOf(x) >= 0), self.home)
+        was_current = self.tabs.currentWidget() is w
+        self.tabs.blockSignals(True)  # don't let Qt's neighbour tab enter the history on the way
         self.tabs.removeTab(i)
+        if was_current:
+            self.tabs.setCurrentWidget(back)
+        self.tabs.blockSignals(False)
+        if was_current:
+            self._tab_changed(self.tabs.currentIndex())
         w.deleteLater()
 
     def _open_tab(self, widget, icon: str, title: str):
