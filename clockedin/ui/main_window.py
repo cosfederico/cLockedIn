@@ -13,7 +13,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QFile
 from clockedin import day_edit as de
 from clockedin import db
 from clockedin.archive import store
-from clockedin.docs.pdf import PdfUnavailable
+from clockedin.docs.pdf import PdfUnavailable, find_soffice
 from clockedin.db import today
 from clockedin.db import get_setting, set_setting
 from clockedin.importers import common
@@ -21,6 +21,7 @@ from clockedin.fmt import formats
 from clockedin.i18n import N_
 from clockedin.ui import theme
 from clockedin.ui.calendar_view import WeekView
+from clockedin.ui import doc_actions as da
 from clockedin.ui.doc_actions import kind_label
 from clockedin.ui.home import HomePage, month_name
 from clockedin.ui.home import tr as tr_home
@@ -186,8 +187,8 @@ class MainWindow(QMainWindow):
         A('preview', self.tr('Preview'), 'eye', lambda: self.preview_draft('contratto', 'employer', self.model.year,
                                                                            self.model.month),
           'Ctrl+P', self.tr('See the month documents with the current data'))
-        A('generate', self.tr('Generate'), 'add', lambda: self.generate_all(self.model.year, self.model.month, 'docx'),
-          None, self.tr('Make the month documents and keep them in the archive'))
+        A('generate', self.tr('Generate'), 'add', lambda: self.generate_all(self.model.year, self.model.month),
+          None, self.tr('Make the month documents (Word and PDF) and keep them in the archive'))
         A('report', self.tr('Hours report'), 'report', self.show_report, None, self.tr('Hours and balance month by month'))
         A('archive', self.tr('Archive'), 'archive', self.open_archive, 'Ctrl+Shift+A',
           self.tr('Overview, documents, extra hours, days, sources and history'))
@@ -253,11 +254,7 @@ class MainWindow(QMainWindow):
         g = docs.group(self.tr('This month'))
         g.large(a['preview'], self._sheets_menu(lambda k, v: self.preview_draft(k, v, self.model.year,
                                                                                  self.model.month)))
-        menu = QMenu(self)
-        for fmt, label in (('docx', self.tr('All as Word (DOCX)')), ('pdf', self.tr('All as PDF'))):
-            menu.addAction(theme.icon('pdf' if fmt == 'pdf' else 'document'), label,
-                           lambda fmt=fmt: self.generate_all(self.model.year, self.model.month, fmt))
-        g.large(a['generate'], menu)
+        g.large(a['generate'])
         g.large(a['export'])
         g = docs.group(self.tr('Library'))
         g.large(a['home'])
@@ -438,6 +435,7 @@ class MainWindow(QMainWindow):
         title = f'{kind_label(doc)} · {when}' + (f" · v{doc['version']}" if doc['status'] == 'superato' else '')
         w = DocumentPreview(self.conn, doc['path'], title, doc=doc)
         w.edit_requested.connect(self.open_month)
+        w.delete_requested.connect(lambda d: self.delete_documents([d]))
         w.changed.connect(self.documents_changed)
         self._open_tab(w, 'pdf' if doc['format'] == 'pdf' else 'document', title)
 
@@ -466,7 +464,7 @@ class MainWindow(QMainWindow):
         w = DocumentPreview(self.conn, path, title, draft={'kind': kind, 'variant': variant, 'year': year,
                                                             'month': month})
         w.edit_requested.connect(self.open_month)
-        w.save_draft.connect(lambda d, fmt, w=w: self.generate(d['kind'], d['variant'], d['year'], d['month'], fmt, w))
+        w.save_draft.connect(lambda d, w=w: self.generate(d['kind'], d['variant'], d['year'], d['month'], draft_tab=w))
         self._open_tab(w, 'eye', title)
 
     def _export_gate(self, year: int, month: int) -> bool:
@@ -489,13 +487,18 @@ class MainWindow(QMainWindow):
             if QApplication.overrideCursor():
                 QApplication.restoreOverrideCursor()
 
-    def generate(self, kind: str, variant: str, year: int, month: int, fmt: str, draft_tab=None):
-        """Generate one sheet into the archive and show it."""
+    def _formats(self) -> list[str]:
+        """Word always; PDF too when LibreOffice is there."""
+        return ['docx'] + (['pdf'] if find_soffice(get_setting(self.conn, 'pdf.soffice_path')) else [])
+
+    def generate(self, kind: str, variant: str, year: int, month: int, fmt: str | None = None, draft_tab=None):
+        """Generate one sheet into the archive (Word and PDF unless `fmt` says otherwise) and show it."""
         if not self._export_gate(year, month):
             return
-        path = self._export(kind, variant, year, month, fmt)
-        if path is None:
+        paths = [p for f in ([fmt] if fmt else self._formats()) if (p := self._export(kind, variant, year, month, f))]
+        if not paths:
             return
+        path = paths[-1]  # the PDF when there is one: it previews exactly as printed
         if draft_tab is not None and self.tabs.indexOf(draft_tab) >= 0:
             self.close_tab(self.tabs.indexOf(draft_tab))
         self.statusBar().showMessage(self.tr('Saved in the archive: ') + str(path), 8000)
@@ -504,17 +507,28 @@ class MainWindow(QMainWindow):
         if doc:
             self.preview_document(doc)
 
-    def generate_all(self, year: int, month: int, fmt: str):
-        """The three sheets for the employer, in one go."""
+    def generate_all(self, year: int, month: int, fmt: str | None = None):
+        """The three sheets for the employer, in one go (Word and PDF unless `fmt` says otherwise)."""
         if not self._export_gate(year, month):
             return
         done = [p for kind, variant in (('contratto', 'employer'), ('reale', 'employer'), ('dettaglio', 'employer'))
-                if (p := self._export(kind, variant, year, month, fmt))]
+                for f in ([fmt] if fmt else self._formats()) if (p := self._export(kind, variant, year, month, f))]
         self.documents_changed()
         if done:
             self.statusBar().showMessage(self.tr('{n} documents saved in the archive').format(n=len(done)), 8000)
             self.home.select(('month', year, month))
             self.show_home()
+
+    def delete_documents(self, docs):
+        """Delete files from the archive (to the Recycle Bin); their open previews close."""
+        ids = {d['id'] for d in docs}
+        if not da.delete(self, self.conn, docs):
+            return
+        for i in reversed(range(self.tabs.count())):
+            w = self.tabs.widget(i)
+            if isinstance(w, DocumentPreview) and w.doc is not None and w.doc['id'] in ids:
+                self.close_tab(i)
+        self.documents_changed()
 
     def eventFilter(self, obj, event):
         if (obj in (self.view, self.week) and event.type() == event.Type.KeyPress and event.key() == Qt.Key_Delete

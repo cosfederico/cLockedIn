@@ -106,3 +106,17 @@ def test_export_gate_open_segment(conn):
     db.add_segment(conn, dt.date(2026, 7, 6), '09:00', None, 'office', 'manual', now=NOW)
     issues = store.export_issues(conn, 2026, 7, now=NOW)
     assert '06/07: departure missing' in issues and not any(i.startswith('06/07: working') for i in issues)
+
+
+def test_delete_document(conn):
+    """The registration and the file go together; if the file can't be removed, nothing changes."""
+    path = store.export(conn, 'reale', 2026, 6, now=NOW)
+    doc_id = conn.execute('SELECT id FROM document').fetchone()[0]
+
+    def refuse(p):
+        raise OSError('in use')
+    with pytest.raises(OSError):
+        store.delete_document(conn, doc_id, remove=refuse)
+    assert path.exists() and conn.execute('SELECT count(*) FROM document').fetchone()[0] == 1
+    store.delete_document(conn, doc_id)
+    assert not path.exists() and conn.execute('SELECT count(*) FROM document').fetchone()[0] == 0

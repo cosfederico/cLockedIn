@@ -248,7 +248,7 @@ def test_home_library_generate_and_preview(win, monkeypatch):
     draft = win.tabs.currentWidget()
     assert win.tabs.count() == n + 1 and draft.draft and draft.path.exists()
     assert not win.conn.execute("SELECT 1 FROM document WHERE kind = 'contratto'").fetchone()  # nothing saved yet
-    draft.save_draft.emit(draft.draft, 'docx')
+    draft.save_draft.emit(draft.draft)
     assert win.conn.execute("SELECT 1 FROM document WHERE kind = 'contratto'").fetchone()
     assert win.tabs.indexOf(draft) < 0  # the draft tab gave way to the saved file
     win.close_tab(win.tabs.indexOf(win.home))  # Home and Timesheet stay
@@ -341,3 +341,18 @@ def test_delete_key_clears_the_selected_day(win):
     win.view.setFocus()
     QTest.keyClick(win.view, Qt.Key_Delete)  # question patched to Yes
     assert not win.conn.execute("SELECT 1 FROM segment WHERE date = '2026-06-09'").fetchone()
+
+
+def test_delete_generated_files(win, monkeypatch):
+    """Delete from the library: the files (to the Recycle Bin, here just removed) and their open previews go."""
+    from pathlib import Path
+    import clockedin.ui.doc_actions as da
+    monkeypatch.setattr(da, 'to_recycle_bin', lambda p: Path(p).unlink())
+    win.generate('reale', 'employer', 2026, 6, 'docx')
+    win.generate('contratto', 'employer', 2026, 6, 'docx')
+    docs = list(win.conn.execute('SELECT * FROM document'))
+    paths = [Path(d['path']) for d in docs]
+    assert win.tabs.count() == 4  # Home, Timesheet and the two previews opened by generate
+    win.delete_documents(docs)  # question patched to Yes
+    assert not any(p.exists() for p in paths) and not win.conn.execute('SELECT 1 FROM document').fetchone()
+    assert win.tabs.count() == 2  # their previews closed

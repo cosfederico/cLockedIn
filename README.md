@@ -290,9 +290,10 @@ The look and the organisation follow familiar Office and Acrobat patterns (`cloc
   *Home* greets you with this month's figures, anything to check before sending, the month's four document cards
   and the recent files. A *year* shows twelve month tiles (balance, files, out-of-date files, missing days,
   proposals; months before you started tracking are *Not tracked*). A *month* shows its figures, one card per
-  document (up to date / data changed since / not generated yet; preview, generate or regenerate as DOCX or PDF,
-  save a copy, open, show in folder, mark final or sent, edit the data) and every file with all its versions
-  (right-click: restore an older version, or restore the month data a file was made from).
+  document (up to date / data changed since / not generated yet; preview, generate or regenerate — one click makes
+  the Word file and the PDF —, save a copy, open, show in folder, mark final or sent, delete, edit the data) and every file with all its versions
+  (right-click: restore an older version, restore the month data a file was made from, or delete; Delete removes
+  the selected files — they go to the Recycle Bin).
 - **Preview tabs** (`preview.py`): pages drawn with PDFium (`pypdfium2`, free), zoom (Ctrl+wheel), fit to width,
   page count; *Save a copy* (download again anywhere), *Open* with the default program, *Edit data* (opens the
   month in the timesheet). Word files are converted once with LibreOffice and cached; without LibreOffice a

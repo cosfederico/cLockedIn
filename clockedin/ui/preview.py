@@ -158,7 +158,8 @@ class DocumentPreview(QWidget):
     """A closable tab showing one file (doc: its `document` row) or a draft (draft: kind, variant, year, month)."""
     edit_requested = Signal(int, int)
     changed = Signal()  # saved, marked, restored: the library should refresh
-    save_draft = Signal(dict, str)  # draft, format
+    delete_requested = Signal(object)  # the document row
+    save_draft = Signal(dict)  # draft: generate it (Word and PDF) into the archive
 
     def __init__(self, conn, path: Path, title: str, doc=None, draft: dict | None = None, parent=None):
         super().__init__(parent)
@@ -207,14 +208,8 @@ class DocumentPreview(QWidget):
         sep.setObjectName('Faint')
         row.addWidget(sep)
         if draft:
-            b = tool('save', self.tr('Generate this document and keep it in the archive'), lambda: None,
-                     self.tr('Save to archive'))
-            menu = QMenu(b)
-            menu.addAction(theme.icon('document'), 'Word (DOCX)', lambda: self.save_draft.emit(draft, 'docx'))
-            pdf = menu.addAction(theme.icon('pdf'), 'PDF', lambda: self.save_draft.emit(draft, 'pdf'))
-            pdf.setEnabled(bool(find_soffice(get_setting(conn, 'pdf.soffice_path'))))
-            b.setMenu(menu)
-            b.setPopupMode(QToolButton.InstantPopup)
+            tool('save', self.tr('Generate this document (Word and PDF) and keep it in the archive'),
+                 lambda: self.save_draft.emit(draft), self.tr('Save to archive'))
         else:
             tool('download', self.tr('Save a copy of this file where you want'),
                  lambda: da.save_copy(self, conn, self.path), self.tr('Save a copy'))
@@ -278,6 +273,8 @@ class DocumentPreview(QWidget):
             menu.addSeparator()
             menu.addAction(theme.icon('undo'), self.tr('Restore the month data this file was made from…'),
                            lambda: run(da.restore_data))
+        menu.addSeparator()
+        menu.addAction(theme.icon('delete'), self.tr('Delete…'), lambda: self.delete_requested.emit(doc))
         return menu
 
     # --- loading -------------------------------------------------------------------------------------------

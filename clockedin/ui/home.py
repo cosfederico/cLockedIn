@@ -9,6 +9,7 @@ import datetime as dt
 import html
 
 from PySide6.QtCore import QCoreApplication, Qt, Signal
+from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QMessageBox,
                                QPushButton,
                                QScrollArea, QSizePolicy, QSplitter, QTableWidget, QTableWidgetItem, QToolButton, QTreeWidget,
@@ -155,7 +156,14 @@ class HomePage(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(split)
         self.place = ('home',)
+        self._lists: dict = {}  # file lists on the page -> their selected documents
         self.refresh()
+
+    def eventFilter(self, obj, event):
+        if event.type() == event.Type.KeyPress and event.key() == Qt.Key_Delete and obj in self._lists:
+            self.main.delete_documents(self._lists[obj]())
+            return True
+        return super().eventFilter(obj, event)
 
     # --- library tree ------------------------------------------------------------------------------------------
     def refresh(self):
@@ -201,6 +209,7 @@ class HomePage(QWidget):
 
     def show_place(self, place):
         self.place = tuple(place)
+        self._lists.clear()
         clear(self.body)
         kind = self.place[0]
         if kind == 'home':
@@ -478,7 +487,8 @@ class HomePage(QWidget):
     def _month(self, year: int, month: int):
         head = self._header(f'{month_name(month)} {year}', tr('The documents of the month and the data they come from.'))
         gen = QPushButton(theme.icon('add', 'text', 20), tr('Generate all'))
-        gen.setMenu(self._format_menu(gen, lambda fmt: self.main.generate_all(year, month, fmt)))
+        gen.setToolTip(tr('Contract, Real and Detail, as Word and PDF'))
+        gen.clicked.connect(lambda: self.main.generate_all(year, month))
         head.addWidget(gen)
         edit = QPushButton(theme.icon('edit', 'accent_text', 20), tr('Edit data'))
         edit.setProperty('accent', True)
@@ -522,15 +532,6 @@ class HomePage(QWidget):
         lay.setContentsMargins(18, 14, 18, 14)
         lay.setSpacing(8)
         return card, lay
-
-    def _format_menu(self, parent, slot) -> QMenu:
-        menu = QMenu(parent)
-        menu.addAction(theme.icon('document'), tr('Word (DOCX)'), lambda: slot('docx'))
-        pdf = menu.addAction(theme.icon('pdf'), 'PDF', lambda: slot('pdf'))
-        if not find_soffice(get_setting(self.conn, 'pdf.soffice_path')):
-            pdf.setEnabled(False)
-            pdf.setText(tr('PDF (needs LibreOffice)'))
-        return menu
 
     def _sheet_cards(self, year: int, month: int):
         current = {}
@@ -576,7 +577,9 @@ class HomePage(QWidget):
             buttons.addWidget(prev)
             gen = QPushButton(theme.icon('refresh' if doc is not None else 'add', 'text', 18),
                               tr('Regenerate') if doc is not None else tr('Generate'))
-            gen.setMenu(self._format_menu(gen, lambda fmt, k=kind, v=variant: self.main.generate(k, v, year, month, fmt)))
+            gen.setToolTip(tr('Word and PDF (PDF needs LibreOffice)') if not find_soffice(
+                get_setting(self.conn, 'pdf.soffice_path')) else tr('Word and PDF'))
+            gen.clicked.connect(lambda _=False, k=kind, v=variant: self.main.generate(k, v, year, month))
             buttons.addWidget(gen)
             if doc is not None:
                 save = QToolButton()
@@ -596,7 +599,8 @@ class HomePage(QWidget):
             grid.addWidget(card, i // 2, i % 2)
         self.body.addLayout(grid)
 
-    def _doc_menu(self, parent, doc) -> QMenu:
+    def _doc_menu(self, parent, doc, selected=None) -> QMenu:
+        """selected: every file selected in a list (Delete applies to all of them)."""
         menu = QMenu(parent)
 
         def run(fn, *args):
@@ -618,6 +622,12 @@ class HomePage(QWidget):
             if doc['data_snapshot']:
                 menu.addAction(theme.icon('undo'), tr('Restore the month data this file was made from…'),
                                lambda: run(da.restore_data))
+        menu.addSeparator()
+        targets = selected if selected and doc in selected else [doc]
+        remove = menu.addAction(theme.icon('delete'), tr('Delete') + (f' ({len(targets)})' if len(targets) > 1 else '')
+                                + '…', lambda: self.main.delete_documents(targets))
+        remove.setShortcut(QKeySequence.Delete)
+        remove.setShortcutContext(Qt.WidgetShortcut)  # only shows the key: the file lists handle Delete
         return menu
 
     def _files_table(self, rows, show_month: bool = False, height: int | None = 0) -> QTableWidget:
@@ -628,7 +638,7 @@ class HomePage(QWidget):
         t.setHorizontalHeaderLabels(headers)
         t.verticalHeader().hide()
         t.setSelectionBehavior(QAbstractItemView.SelectRows)
-        t.setSelectionMode(QAbstractItemView.SingleSelection)
+        t.setSelectionMode(QAbstractItemView.ExtendedSelection)
         t.setEditTriggers(QAbstractItemView.NoEditTriggers)
         t.setShowGrid(False)
         t.setAlternatingRowColors(True)
@@ -651,9 +661,12 @@ class HomePage(QWidget):
         for c in range(t.columnCount() - 1):
             t.setColumnWidth(c, t.columnWidth(c) + 18)
         t.doubleClicked.connect(lambda ix: self.main.preview_document(rows[ix.row()]))
+        chosen = lambda: [rows[r] for r in sorted({i.row() for i in t.selectedIndexes()})]  # noqa: E731
         t.customContextMenuRequested.connect(
-            lambda pos: t.indexAt(pos).isValid() and self._doc_menu(t, rows[t.indexAt(pos).row()]).exec(
+            lambda pos: t.indexAt(pos).isValid() and self._doc_menu(t, rows[t.indexAt(pos).row()], chosen()).exec(
                 t.viewport().mapToGlobal(pos)))
+        self._lists[t] = chosen  # Delete deletes the selected files (eventFilter)
+        t.installEventFilter(self)
         # as tall as its rows (the page scrolls, not the list), up to `height` rows (None: 20)
         shown = min(t.rowCount(), height or 20)
         t.setFixedHeight(t.horizontalHeader().height() + sum(t.rowHeight(r) for r in range(shown)) + 4)

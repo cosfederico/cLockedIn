@@ -79,6 +79,31 @@ def restore_file(parent, conn, doc) -> bool:
     return True
 
 
+def to_recycle_bin(path: Path) -> None:
+    from PySide6.QtCore import QFile
+    result = QFile.moveToTrash(str(path))
+    if not (result[0] if isinstance(result, tuple) else result):
+        raise OSError(f'{path}: could not be moved to the Recycle Bin')
+
+
+def delete(parent, conn, docs) -> bool:
+    """Delete files from the archive (to the Recycle Bin, so they can still be recovered there)."""
+    docs = list(docs)
+    if not docs:
+        return False
+    what = (tr('Delete {name}?').format(name=Path(docs[0]['path']).name) if len(docs) == 1
+            else tr('Delete these {n} files?').format(n=len(docs)))
+    if QMessageBox.question(parent, tr('Delete'), what + '\n\n' + tr(
+            'They go to the Recycle Bin and leave the archive history.')) != QMessageBox.Yes:
+        return False
+    for d in docs:
+        try:
+            store.delete_document(conn, d['id'], remove=to_recycle_bin)
+        except (OSError, ValueError) as e:
+            QMessageBox.warning(parent, tr('Delete'), tr_error(e))
+    return True
+
+
 def restore_data(parent, conn, doc) -> bool:
     """Put the month's data back as it was when this file was made (undoable in History)."""
     if not doc['data_snapshot'] or doc['month'] is None:

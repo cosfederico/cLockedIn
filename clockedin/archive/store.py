@@ -229,6 +229,19 @@ def restore_file(conn, doc_id: int) -> Path:
     return final
 
 
+def delete_document(conn, doc_id: int, remove=lambda path: path.unlink(missing_ok=True)) -> None:
+    """Take a generated or added file out of the archive: its registration and the file itself. `remove` deletes the
+    file (the app moves it to the Recycle Bin); if it fails, the registration stays as it was."""
+    doc = conn.execute('SELECT path FROM document WHERE id = ?', (doc_id,)).fetchone()
+    if doc is None:
+        raise ValueError(f'no document {doc_id}')
+    with transaction(conn):
+        conn.execute('DELETE FROM document WHERE id = ?', (doc_id,))
+        path = Path(doc['path'])
+        if path.exists():
+            remove(path)
+
+
 def add_external(conn, path: Path, year: int, month: int | None, sent: bool = False) -> Path:
     """Copy an existing document (e.g. one made before using the app) into Archivio/<year>/Documenti/Esterni."""
     fmt = path.suffix.lower().lstrip('.')
