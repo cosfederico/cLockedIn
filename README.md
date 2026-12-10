@@ -139,13 +139,13 @@ Given a reference Contract/Real pair of an existing month, the regenerated docum
 | `clockedin/day_edit.py` | Editing operations, independent of the UI and validated, each in one transaction: arrival (an open interval until the departure), departure (closing a live arrival assumes the schedule's lunch break), inline morning/afternoon cell edits, lunch helper (start + duration, or skipped), absences over a date range (weekends skipped, public holidays kept, partial permesso in hours, sick-but-worked), place, extra hours, clear day |
 | `clockedin/ui/main_window.py` | Month navigation with *Import timesheets* (preview of flagged rows) and *Autofill* buttons, the day table with the Real-document columns and spreadsheet-like inline editing (times, place), context menu and *Day* menu (absence, lunch, extra hours, clear), totals line (contract, worked, leave, extra, net to date), *File* menu (export month with the export gate, hours report, backup, settings) |
 | `clockedin/ui/widgets.py` | Time field `__:__` (digits only: `1830` → 18:30, `18` → 18:00; AM/PM when chosen) and date field with the separators already in place (`16122026` fills day, month, year; Tab walks the parts, then the next field) plus a calendar button. The table cells use the same time field |
-| `clockedin/ui/month_model.py` | Table model. Absences without work fill the whole row. Row tints: missing times (red), absence (blue), non-working day (grey), proposed (blue), autofilled (yellow); future days greyed and read-only; today bold |
+| `clockedin/ui/month_model.py` | Table model. Absences without work fill the whole row. Row tints: missing times (red), absence (blue), non-working day (grey), proposed (blue), autofilled (yellow); future days greyed but editable (plans, known shifts); today bold |
 | `clockedin/ui/day_panel.py` | Selected day: its intervals with activity, source, status and note; add / edit / delete / confirm; a 24 h timeline with the expected schedule outlined |
 | `clockedin/ui/dialogs.py` | Extra hours / interval (live *day extra before → after*), absence (partial leave as a from–to time range; only the part inside the working hours counts), lunch, autofill (past working days without times or leave get the contract schedule, marked as autofill), export (DOCX, or PDF when LibreOffice is available; a save dialog asks where to save, starting from the last folder used, and a versioned copy is kept in the archive history), import preview, settings (incl. date format and 24 h / AM-PM time format, used in the app and in exported documents), hours report |
 | `clockedin/fmt.py` | Display formats for dates and times; storage stays ISO dates and 24 h times |
 
 Intervals with no departure yet ("open") are kept but never counted until closed. Edits that make no sense
-(e.g. a departure before the arrival, work in the future) are refused with a message and change nothing.
+(e.g. a departure before the arrival) are refused with a message and change nothing.
 
 
 ## Stage 4: background
@@ -315,7 +315,8 @@ The look and the organisation follow familiar Office and Acrobat patterns (`cloc
   name, the office position is two coordinate fields with *Use current position*. No free text is parsed.
 - **Settings** as a category list (You, Documents, Appearance, Background, Chat analysis).
 - **Autofill one day**: the *Autofill day* button next to *Today*, or right-click a day in the table or the week view
-  (also today, for a day you know went by the schedule). In the day panel the Delete key removes the selected
+  (past, today or future days: a day you know goes by the schedule). Future days can be filled in ahead like
+  any other; documents and reports count a day once it has passed. In the day panel the Delete key removes the selected
   intervals.
 - **Light and dark themes** (a blue accent on neutral, soft greys), switched at once
   with the sun/moon button next to the search box, *Setup → Theme* or *Settings → Appearance* (also: same as

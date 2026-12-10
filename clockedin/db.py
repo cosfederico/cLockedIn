@@ -360,8 +360,6 @@ def add_segment(conn, date: dt.date, start: str, end: str | None, activity: str,
     to_min(start)
     if end is not None and to_min(end) == to_min(start):
         raise ValueError('a segment needs different start and end times')
-    if date > (now or today(conn)):
-        raise ValueError(f'{date}: work cannot be recorded in the future')  # plan §2.5
     if not activity:
         raise ValueError('activity required')
     if status not in STATUSES:

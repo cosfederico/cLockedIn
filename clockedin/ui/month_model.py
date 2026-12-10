@@ -129,7 +129,7 @@ class MonthModel(QAbstractTableModel):
                 texts[col] = fm.t(value) if inline and value and value != NO_LUNCH else value
             evening = [to_interval(r['start'], r['end']) for r in ds.evening if r['end']]
             texts[5:7] = b.pair(evening, t=fm.t)
-            row.editable = inline and not row.future
+            row.editable = inline  # future days too: plans, shifts already known
             if v.kind not in CONTRACT_KINDS:
                 row.state = 'off'
         has_open = any(r['end'] is None for r in row.segments)

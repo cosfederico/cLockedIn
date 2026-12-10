@@ -60,7 +60,6 @@ class SegmentDialog(QDialog):
         self.conn, self.schedule, self.calendar, self.segment = conn, schedule, calendar, segment
         self.setWindowTitle(self.tr('Edit interval') if segment else self.tr('Add extra hours'))
         self.date = date_field(conn, date)
-        self.date.setMaximumDate(qdate(today(conn)))
         self.date.setEnabled(segment is None)
         self.start = time_field(conn, segment['start'] if segment else '')
         self.end = time_field(conn, (segment['end'] or '') if segment else '')

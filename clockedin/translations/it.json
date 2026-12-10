@@ -560,7 +560,7 @@
 "your name as it appears in chat exports, comma separated": "il tuo nome come appare nelle esportazioni delle chat, separati da virgola",
 "{date} filled with the contract schedule": "{date} compilato con l'orario del contratto",
 "{date}: departure missing": "{date}: uscita mancante",
-"{date}: nothing to fill (it already has times, is not a working day, or is in the future)": "{date}: niente da compilare (ha già degli orari, non è lavorativo o è nel futuro)",
+"{date}: nothing to fill (it already has times or is not a working day)": "{date}: niente da compilare (ha già degli orari o non è lavorativo)",
 "{date}: working day without times": "{date}: giorno lavorativo senza orari",
 "{date}: {n} to review ({what})": "{date}: {n} da rivedere ({what})",
 "{days} days from {files} files. Rows to check:": "{days} giorni da {files} file. Righe da controllare:",

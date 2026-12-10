@@ -552,14 +552,14 @@ class MainWindow(QMainWindow):
         self.day_menu().exec(global_pos)
 
     def autofill_day(self):
-        """The selected day only, with the contract schedule; also today (the day may not be over: you asked)."""
+        """The selected day only, with the contract schedule: past, today or future (a day you know will go by the
+        schedule)."""
         d, now = self.current_date() or today(self.conn), today(self.conn)
         fm = formats(self.conn)
-        days = de.missing_days(self.conn, d, d, self.model.schedule, self.model.calendar,
-                               now + dt.timedelta(days=1)) if d <= now else []
+        days = de.missing_days(self.conn, d, d, self.model.schedule, self.model.calendar, d + dt.timedelta(days=1))
         if not days:
-            self.statusBar().showMessage(self.tr('{date}: nothing to fill (it already has times, is not a working day, '
-                                                 'or is in the future)').format(date=fm.d(d)), 8000)
+            self.statusBar().showMessage(self.tr('{date}: nothing to fill (it already has times or is not a working day)')
+                                         .format(date=fm.d(d)), 8000)
             return
         try:
             de.autofill(self.conn, days, self.model.schedule, now)
@@ -616,8 +616,6 @@ class MainWindow(QMainWindow):
         self._after(SegmentDialog(self.conn, self.model.schedule, self.model.calendar, d, seg, parent=self).exec())
 
     def add_extra_at(self, d: dt.date, minute: int):
-        if d > today(self.conn):
-            return
         dlg = SegmentDialog(self.conn, self.model.schedule, self.model.calendar, d, parent=self)
         dlg.start.set_value(f'{minute // 60:02d}:{minute % 60:02d}')
         self._after(dlg.exec())
@@ -670,8 +668,7 @@ class MainWindow(QMainWindow):
 
     def add_extra(self):
         d = self.current_date() or today(self.conn)
-        self._after(SegmentDialog(self.conn, self.model.schedule, self.model.calendar, min(d, today(self.conn)),
-                                  parent=self).exec())
+        self._after(SegmentDialog(self.conn, self.model.schedule, self.model.calendar, d, parent=self).exec())
 
     def mark_absence(self):
         rng = self.selected_range() or (today(self.conn),) * 2

@@ -63,7 +63,7 @@ def test_month_and_inline_editing(win, qapp):
     assert cell(win, 16, 9) == 'Remote'
     assert not m.setData(m.index(15, 4), '08:00')  # before the afternoon start: refused, shown in the status bar
     assert win.statusBar().currentMessage().startswith('16/06')
-    assert not (m.flags(m.index(17, 1)) & Qt.ItemIsEditable)  # future day
+    assert m.flags(m.index(17, 1)) & Qt.ItemIsEditable  # future days are editable too
     assert m.rows[14].state == 'missing'  # past workday without times
     assert m.rows[19].state == 'off'  # Saturday
 
@@ -315,6 +315,9 @@ def test_autofill_one_day_and_panel_delete(win):
     win.panel.table.selectAll()
     win.panel.delete()  # both intervals at once (question patched to Yes)
     assert not cell(win, 9, 1) and win.panel.table.rowCount() == 0 and win.current_date() == dt.date(2026, 6, 9)
+    win.load(2026, 6, select=dt.date(2026, 6, 22))  # next Monday: days ahead can be filled too
+    win.autofill_day()
+    assert cell(win, 22, 1) == '09:00'
     win.load(2026, 6, select=dt.date(2026, 6, 20))  # a Saturday
     win.autofill_day()
     assert win.statusBar().currentMessage().startswith('20/06/2026: nothing to fill')

@@ -45,8 +45,7 @@ def test_departure_before_lunch_and_errors(ctx):
         de.set_departure(conn, D, 'dopo', s, NOW)
     de.set_departure(conn, D, '12:30', s, NOW)  # morning only: no lunch split
     assert segs(conn) == [('09:00', '12:30')]
-    with pytest.raises(de.EditError, match='future'):
-        de.set_arrival(conn, dt.date(2026, 7, 1), '09:00', s, NOW)
+    de.set_arrival(conn, dt.date(2026, 7, 1), '09:00', s, NOW)  # a future day can be filled in ahead
 
 
 def test_lunch_helper(ctx):

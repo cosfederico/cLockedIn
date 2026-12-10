@@ -115,8 +115,6 @@ class DayPanel(QWidget):
                 continue
             blocks.append((a, b, s['activity'], s['status'] == 'confirmed'))
         self.bar.set_day(blocks, schedule_intervals(schedule.standard(date)))
-        future = date > now
-        self.btn_add.setDisabled(future)
 
     def _selected(self):
         rows = {i.row() for i in self.table.selectedIndexes()}

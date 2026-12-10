@@ -23,8 +23,7 @@ def test_segment_rules():
     conn = db.connect()
     now = dt.date(2026, 12, 9)
     db.add_segment(conn, now, '09:00', '13:00', 'office', 'manual', now=now)  # today: recorded live
-    with pytest.raises(ValueError, match='future'):
-        db.add_segment(conn, now + dt.timedelta(days=1), '09:00', '13:00', 'office', 'manual', now=now)
+    db.add_segment(conn, now + dt.timedelta(days=1), '09:00', '13:00', 'office', 'manual', now=now)  # planned ahead
     with pytest.raises(ValueError):
         db.add_segment(conn, now, '9', '13:00', 'office', 'manual', now=now)
 
