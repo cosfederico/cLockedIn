@@ -455,6 +455,9 @@ def test_distance():
     assert abs(distance_m(46.0, 9.0, 45.0, 9.0) - 111_195) < 50
     assert 990 < distance_m(45.009, 9.0, 45.0, 9.0) < 1010
     assert nearest(45.0, 9.0, []) is None
+    from clockedin.location import verdict
+    assert (verdict(400, 50, 500), verdict(900, 300, 500), verdict(600, 300, 500), verdict(100, 800, 500)) == \
+        (True, False, None, None)
     name, metres = nearest(45.001, 9.0, [{'name': 'A', 'lat': 46.0, 'lon': 9.0}, {'name': 'B', 'lat': 45.0, 'lon': 9.0}])
     assert name == 'B' and 100 < metres < 120
 
@@ -480,7 +483,7 @@ def test_location_at_clock_in(ctx):
     assert bg.record_position(conn, at(9, 1), 4000) == 'located'
     assert seg_rows(conn) == [('09:00', None, 'remote', 'location')]
     payloads = [json.loads(r[0]) for r in conn.execute("SELECT payload FROM event_log WHERE kind = 'geo'")]
-    assert payloads == [{'distance_m': 4000, 'near': False}]  # never coordinates
+    assert payloads == [{'distance_m': 4000, 'accuracy_m': 0, 'near': False}]  # never coordinates
     assert bg.location_due(conn, at(12), s, at(9, 1), set()) is None  # remote day: no periodic checks ...
     db.set_setting(conn, 'location.remote_days', True)  # ... unless asked
     assert bg.location_due(conn, at(9, 20), s, at(9, 1), set()) is None  # every 30 min
@@ -523,8 +526,14 @@ def test_left_the_office(ctx):
     assert bg.location_due(conn, at(9, 35), s, at(9, 5), set()) == 'periodic'
     assert bg.location_due(conn, at(18, 5), s, at(17, 56), set()) is None  # after the schedule end: every 10 min
     assert bg.location_due(conn, at(18, 6), s, at(17, 56), set()) == 'periodic'
+    assert bg.location_due(conn, at(17, 35), s, at(17, 31), set()) is None
+    assert bg.location_due(conn, at(17, 36), s, at(17, 31), set()) == 'periodic'  # every 5 min before the end
     assert bg.record_position(conn, at(17, 30), 30) is None  # still there
-    assert bg.record_position(conn, at(17, 40), 3000) == 'left'
+    assert bg.record_position(conn, at(17, 39), 600, 300) == 'unsure'  # can't tell: nothing changes
+    assert bg.location_due(conn, at(17, 40), s, at(17, 39), set(), recheck=at(17, 41)) is None
+    assert bg.location_due(conn, at(17, 41), s, at(17, 39), set(), recheck=at(17, 41)) == 'periodic'
+    assert bg.record_position(conn, at(17, 40), 3000) == 'away'  # one reading can be off: checked again
+    assert bg.record_position(conn, at(17, 42), 3000, 50) == 'left'
     assert seg_rows(conn)[-1] == ('09:00', None, 'office', 'location')  # nothing changes until you answer
     assert bg.still_working(conn, at(17, 45), s) == '17:30'  # remote since last seen at the office
     assert seg_rows(conn) == [('09:00', '17:30', 'office', 'location'), ('17:30', None, 'remote', 'location')]
@@ -535,14 +544,15 @@ def test_left_the_office(ctx):
     de.set_arrival(conn, thu, '09:00', s, thu)
     bg.record_position(conn, at(9, 5, thu), 50)
     bg.record_position(conn, at(18, 20, thu), 40)
-    assert bg.record_position(conn, at(18, 30, thu), 5000) == 'left'
+    assert bg.record_position(conn, at(18, 30, thu), 5000) == 'away'
+    assert bg.record_position(conn, at(18, 32, thu), 5000) == 'left'
     assert bg.still_working(conn, at(18, 31, thu), s) == '18:00'
     assert seg_rows(conn, thu)[-1] == ('18:00', None, 'remote', 'location')
 
 
 def test_controller_locates(controller):
     from PySide6.QtWidgets import QApplication
-    from clockedin.location import LocationUnavailable
+    from clockedin.location import Fix, LocationUnavailable
     c, conn, clock, entries, quits = controller  # clocked in at 09:02 by the reminder at launch
     app = QApplication.instance()
 
@@ -560,12 +570,16 @@ def test_controller_locates(controller):
     c.locate()
     assert not c.geo_busy  # a failed clock-in check waits for the periodic one
     clock['now'] = at(9, 40)
-    c.position = lambda: (45.0003, 9.0)
+    c.position = lambda: Fix(45.0003, 9.0, 20)
     c.locate()
     wait()
     assert seg_rows(conn) == [('09:02', None, 'office', 'location')]
     clock['now'] = at(10, 15)
-    c.position = lambda: (45.1, 9.0)
+    c.position = lambda: Fix(45.1, 9.0, 20)
+    c.locate()
+    wait()
+    assert c.pending != 'left_office' and c.geo_recheck == at(10, 17)  # away once: checked again in 2 min
+    clock['now'] = at(10, 17)
     c.locate()
     wait()
     assert c.pending == 'left_office' and bg.open_segment(conn, DAY) is not None  # asks; changes nothing yet

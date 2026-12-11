@@ -288,6 +288,7 @@ class Controller(QObject):
         self.geo_failed: set = set()  # hours whose clock-in check failed: the periodic check retries them
         self.geo_errors: set = set()  # (day, error) already notified
         self.left_asked = None  # the running interval already asked about ('left the office?')
+        self.geo_recheck: dt.datetime | None = None  # check again then (a first reading away, or an imprecise one)
         self.position_found.connect(self._position_done)
         self.manage_autostart = manage_autostart
         self.reminders = bg.Reminders.from_settings(conn)
@@ -713,9 +714,9 @@ class Controller(QObject):
         if self.geo_busy:
             return
         now = self.clock()
-        if bg.location_due(self.conn, now, self.ctx[0], self.geo_last, self.geo_failed) is None:
+        if bg.location_due(self.conn, now, self.ctx[0], self.geo_last, self.geo_failed, self.geo_recheck) is None:
             return
-        self.geo_busy, self.geo_last = True, now
+        self.geo_busy, self.geo_last, self.geo_recheck = True, now, None
         ids = {r['id'] for r in bg.to_locate(self.conn, now.date())}
 
         def work():
@@ -731,21 +732,28 @@ class Controller(QObject):
         self.geo_busy = False
         if isinstance(result, location.LocationUnavailable):
             self.geo_failed |= ids
-            return self._location_error(result)
-        near = location.nearest(*result, location.offices(self.conn))
+            return self._location_error(tr_error(result))
+        near = location.nearest(result.lat, result.lon, location.offices(self.conn))
         if near is None:
             return
-        what = bg.record_position(self.conn, self.clock(), near[1])
+        now = self.clock()
+        what = bg.record_position(self.conn, now, near[1], result.accuracy)
+        if what in ('away', 'unsure'):
+            self.geo_recheck = now + bg.RECHECK
+        if what == 'unsure':
+            self.geo_failed |= ids  # retried by the recheck, not at every tick
+            self._location_error(self.tr('too imprecise here to tell Office from Remote: trying again in a few '
+                                         'minutes'))
         if what in ('located', 'arrived'):
             self.win.model.reload()
         if what == 'left':
             self._left_office()
 
-    def _location_error(self, e):
+    def _location_error(self, message: str):
         """A warning notification, once a day for each kind of error (the status bar shows every one)."""
-        text = self.tr('Location check failed: ') + tr_error(e)
+        text = self.tr('Location check failed: ') + message
         self.win.show_error(text)
-        key = (self.clock().date(), str(e))
+        key = (self.clock().date(), message)
         if key not in self.geo_errors:
             self.geo_errors.add(key)
             self.show('location_error', text, self._location_settings, error=True,

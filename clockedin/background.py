@@ -291,34 +291,58 @@ def to_locate(conn, day: dt.date) -> list:
                              (day.isoformat(),)))
 
 
-def location_due(conn, now: dt.datetime, schedule: Schedule, last: dt.datetime | None, failed: set) -> str | None:
+DENSE_MIN = 5  # checks in the last half hour before the schedule end: the clock-out time comes from them
+RECHECK = dt.timedelta(minutes=2)  # a first reading away from the office, or one too imprecise, is checked again
+
+
+def location_due(conn, now: dt.datetime, schedule: Schedule, last: dt.datetime | None, failed: set,
+                 recheck: dt.datetime | None = None) -> str | None:
     """Why to ask for the position now, or None.
     'clock_in': hours to locate (see to_locate) whose check has not failed yet (`failed`: their ids).
-    'periodic': still clocked in and the last check was `location.every_min` ago (`location.overtime_every_min` after
-    the schedule end). On remote days only with `location.remote_days`, or to retry a check that failed."""
+    'periodic': `recheck` time reached; or still clocked in and the last check was `location.every_min` ago
+    (DENSE_MIN in the half hour before the schedule end, `location.overtime_every_min` after it). On remote days
+    only with `location.remote_days`, or to retry a check that failed."""
     from clockedin.location import offices
     if not get_setting(conn, 'location.enabled') or not offices(conn):
         return None
-    if any(r['id'] not in failed for r in to_locate(conn, now.date())):
+    pending = to_locate(conn, now.date())
+    if any(r['id'] not in failed for r in pending):
         return 'clock_in'
     seg = open_segment(conn, now.date())
+    if recheck is not None and now >= recheck and (seg is not None or pending):
+        return 'periodic'
     if seg is None or seg['activity'] not in ('office', 'remote') or not get_setting(conn, 'location.periodic'):
         return None
     if seg['activity'] == 'remote' and seg['place_source'] and not get_setting(conn, 'location.remote_days'):
         return None
     ref = schedule_intervals(schedule.standard(now.date()))
-    late = bool(ref) and now.hour * 60 + now.minute >= ref[-1][1]
-    every = get_setting(conn, 'location.overtime_every_min' if late else 'location.every_min')
+    m = now.hour * 60 + now.minute
+    every = (get_setting(conn, 'location.every_min') if not ref or m < ref[-1][1] - 30 else
+             DENSE_MIN if m < ref[-1][1] else get_setting(conn, 'location.overtime_every_min'))
     return 'periodic' if last is None or now - last >= dt.timedelta(minutes=max(1, every)) else None
 
 
-def record_position(conn, now: dt.datetime, distance_m: float) -> str | None:
-    """A position. Logged as distance and outcome only, never coordinates. Returns what it changed:
+def _last_near(conn, day: dt.date) -> bool | None:
+    """The outcome of the day's latest decisive reading (None: none yet)."""
+    row = conn.execute("SELECT json_extract(payload, '$.near') FROM event_log WHERE kind = 'geo' AND ts LIKE ? AND "
+                       "json_extract(payload, '$.near') IS NOT NULL ORDER BY ts DESC LIMIT 1",
+                       (f'{day.isoformat()}%',)).fetchone()
+    return None if row is None else bool(row[0])
+
+
+def record_position(conn, now: dt.datetime, distance_m: float, accuracy_m: float = 0) -> str | None:
+    """A position, `accuracy_m` its uncertainty. Logged as distance and outcome only, never coordinates. Returns:
+    'unsure': too imprecise to tell (see location.verdict): nothing changes, the caller checks again soon;
     'located': today's hours to locate become Office or Remote, marked as confirmed by location;
-    'left': clocked in at the office and away now (the caller asks whether you clocked out);
+    'away': clocked in at the office, away for the first time: the caller checks again soon (one reading can be off);
+    'left': away twice in a row (the caller asks whether you clocked out);
     'arrived': clocked in remotely and at an office now (with `location.remote_days`): Office from now on."""
-    near = distance_m <= get_setting(conn, 'location.radius_m')
-    log(conn, 'geo', {'distance_m': round(distance_m), 'near': near}, at=now)
+    from clockedin.location import verdict
+    near = verdict(distance_m, accuracy_m, get_setting(conn, 'location.radius_m'))
+    before = _last_near(conn, now.date())
+    log(conn, 'geo', {'distance_m': round(distance_m), 'accuracy_m': round(accuracy_m), 'near': near}, at=now)
+    if near is None:
+        return 'unsure'
     pending = to_locate(conn, now.date())
     if pending:
         with origin(conn, 'location'), transaction(conn):
@@ -329,7 +353,7 @@ def record_position(conn, now: dt.datetime, distance_m: float) -> str | None:
     if seg is None:
         return None
     if seg['activity'] == 'office' and not near:
-        return 'left'
+        return 'left' if before is False else 'away'
     if seg['activity'] == 'remote' and near and get_setting(conn, 'location.remote_days'):
         _split(conn, seg, hhmm(now.hour * 60 + now.minute), 'office')
         return 'arrived'

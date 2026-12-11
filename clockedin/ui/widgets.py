@@ -511,13 +511,17 @@ class PositionField(QWidget):
         from clockedin.ui.translator import tr_error
         QGuiApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            lat, lon = location.current_position(timeout_s=15)
+            fix = location.current_position(timeout_s=15)
         except location.LocationUnavailable as e:
             QMessageBox.warning(self, self.tr('Office position'), tr_error(e))
             return
         finally:
             QGuiApplication.restoreOverrideCursor()
-        self.set_value(lat, lon)
+        self.set_value(fix.lat, fix.lon)
+        if fix.accuracy > 100:
+            QMessageBox.information(self, self.tr('Office position'), self.tr(
+                'Windows knows this position only to within {metres} m: check it with Map….').format(
+                metres=round(fix.accuracy)))
 
 
 class LocationCheck(QWidget):
@@ -557,8 +561,8 @@ class LocationCheck(QWidget):
         QApplication.processEvents()
         QGuiApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            lat, lon = location.current_position(timeout_s=15)
-            near = location.nearest(lat, lon, self.offices())
+            fix = location.current_position(timeout_s=15)
+            near = location.nearest(fix.lat, fix.lon, self.offices())
         except location.LocationUnavailable as e:
             self.result.setText(self.tr('Not working: ') + tr_error(e))
             return False
@@ -572,8 +576,11 @@ class LocationCheck(QWidget):
             return True
         name, metres = near
         distance = f'{metres:.0f} m' if metres < 1000 else f'{metres / 1000:.1f} km'
-        self.result.setText(self.tr('Location works: you are {distance} from {office}, so your hours would be '
-                                    '{place}.').format(distance=distance, office=name,
-                                                       place=self.tr('Office') if metres <= self.radius()
-                                                       else self.tr('Remote')))
+        verdict = location.verdict(metres, fix.accuracy, self.radius())
+        self.result.setText(self.tr('Location works: you are {distance} (± {accuracy} m) from {office}, so your hours '
+                                    'would be {place}.').format(
+            distance=distance, accuracy=round(fix.accuracy), office=name,
+            place=self.tr('Office') if verdict else self.tr('Remote')) if verdict is not None else
+            self.tr('Location works, but it is too imprecise here (± {accuracy} m) to tell Office from Remote: the app '
+                    'will try again later.').format(accuracy=round(fix.accuracy)))
         return True
