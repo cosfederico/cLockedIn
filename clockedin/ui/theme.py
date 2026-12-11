@@ -5,6 +5,8 @@ tabs below it (as in Acrobat), white cards on a warm light canvas with one clear
 near-black surfaces on true black (dark). The theme can change while the app runs: icons are drawn on demand in the
 current colours.
 """
+from contextlib import contextmanager
+
 from PySide6.QtCore import QRect, Qt
 from PySide6.QtGui import QColor, QFont, QFontDatabase, QIcon, QIconEngine, QPainter, QPalette, QPixmap
 from PySide6.QtWidgets import QApplication, QStyleFactory
@@ -15,13 +17,13 @@ LIGHT = dict(canvas='#F3F3F3', surface='#FFFFFF', alt='#F8F8F8', hover='#EFEFEF'
              accent='#0A66C2', accent_hover='#004182', accent_text='#FFFFFF', accent_soft='#E8F1FB',
              selection='#D3E5F8', warn='#8A5A10', warn_soft='#FBF3E2', bad='#B42318', bad_soft='#FBEDEC',
              good='#1E7A45', good_soft='#E8F4EC', shadow='#00000022', page='#EBEBEB',
-             chart_a='#0A66C2', chart_b='#D9730D')
+             chart_a='#0A66C2', chart_b='#D9730D', chart_over='#D92D20')
 DARK = dict(canvas='#202020', surface='#2B2B2B', alt='#272727', hover='#343434', pressed='#3C3C3C',
             border='#3A3A3A', strong='#525252', text='#E4E4E4', muted='#A8A8A8', faint='#7A7A7A',
             accent='#71B7FB', accent_hover='#9DCCFC', accent_text='#0E0E0E', accent_soft='#2A3440',
             selection='#2F4459', warn='#E8C170', warn_soft='#3A3426', bad='#EE8F8F', bad_soft='#3D2C2C',
             good='#8CCB9F', good_soft='#2A372E', shadow='#00000088', page='#1A1A1A',
-            chart_a='#4A9FF0', chart_b='#D27A1E')
+            chart_a='#4A9FF0', chart_b='#D27A1E', chart_over='#F04438')
 
 # one colour per activity everywhere (week view, day bar, charts), in this fixed order; validated for colour-blind
 # separation between neighbours (also last-to-first, as in a pie) in both themes
@@ -52,6 +54,17 @@ def tokens() -> dict:
 
 def color(name: str) -> QColor:
     return QColor(_tokens[name]) if name in _tokens else QColor(name)
+
+
+@contextmanager
+def light_colors():
+    """Paint with the light colours whatever the app shows (for PDF and print)."""
+    global _tokens
+    saved, _tokens = _tokens, dict(LIGHT)
+    try:
+        yield
+    finally:
+        _tokens = saved
 
 
 def activity_color(key: str) -> QColor:

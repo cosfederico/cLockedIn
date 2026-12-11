@@ -138,6 +138,7 @@ class HomePage(QWidget):
         self.tree.setIndentation(14)
         self.tree.setMinimumWidth(190)
         self.tree.currentItemChanged.connect(lambda cur, _: cur and self.show_place(cur.data(0, Qt.UserRole)))
+        self.tree.itemDoubleClicked.connect(self._open_item)
         self.content = QWidget()
         self.content.setObjectName('Canvas')
         self.body = QVBoxLayout(self.content)
@@ -164,12 +165,19 @@ class HomePage(QWidget):
         """Generate buttons turn while their sheet is being made in the background."""
         jobs = getattr(getattr(self.main, 'generator', None), 'jobs', set())
         for key, button in self._gen_buttons.items():
-            busy = any(j[2:] == key[1:] for j in jobs) if key[0] == 'all' else key in jobs
+            busy = (any(j[2:] == key[1:] for j in jobs) if key[0] == 'all' else
+                    any(j[2] == key[1] for j in jobs) if key[0] == 'year' else key in jobs)
             if busy:
                 theme.spin(button, 'refresh')
                 button.setToolTip(tr('Generating…'))
             else:
                 theme.stop_spin(button)
+
+    def _open_item(self, item):
+        """Double-click on a month: its timesheet."""
+        place = item.data(0, Qt.UserRole)
+        if place[0] == 'month':
+            self.main.open_month(*place[1:])
 
     def eventFilter(self, obj, event):
         if event.type() == event.Type.KeyPress and event.key() == Qt.Key_Delete and obj in self._lists:
@@ -233,6 +241,7 @@ class HomePage(QWidget):
             self._year(self.place[1])
         else:
             self._month(*self.place[1:])
+            self.main.follow_month(*self.place[1:])  # the timesheet shows the month chosen here
         self.body.addStretch()
         self.update_spinners()
 
@@ -281,7 +290,15 @@ class HomePage(QWidget):
             self.body.addWidget(label(tr('No documents yet: open a month and generate its sheets.'), 'Muted'))
 
     def _year(self, year: int):
-        self._header(str(year), tr('Choose a month to see and make its documents.'))
+        head = self._header(str(year), tr('Choose a month to see and make its documents.'))
+        gen = QPushButton(theme.icon('add', 'text', 20), tr('Generate all'))
+        gen.setToolTip(tr('Contract, Real and Detail of every month, as Word and PDF'))
+        menu = QMenu(gen)
+        menu.addAction(theme.icon('sync'), tr('Only new or changed'), lambda: self.main.generate_year(year, True))
+        menu.addAction(theme.icon('refresh'), tr('Regenerate all'), lambda: self.main.generate_year(year, False))
+        gen.setMenu(menu)
+        self._gen_buttons[('year', year)] = gen
+        head.addWidget(gen)
         start = self._tracked_from()
         months = {m.month: m for m in index.overview(self.conn, year) if (year, m.month) >= start}
         total = None
@@ -304,12 +321,12 @@ class HomePage(QWidget):
 
     def _report(self, year: int, months: list, total):
         """The hours report as a dashboard: how the year went, month by month, and where the extra time went."""
-        from clockedin.ui.charts import BarChart, PieChart
         head = QHBoxLayout()
         self.report_title = label(tr('Hours report'), 'H1')
         head.addWidget(self.report_title)
         head.addStretch()
         for icon, text, slot in (('download', tr('Export CSV…'), lambda: self._export_csv(year, months, total)),
+                                 ('pdf', tr('Export PDF…'), lambda: self._export_pdf(year, months, total)),
                                  ('save', tr('Save to archive'), lambda: self._save_report(year))):
             b = QPushButton(theme.icon(icon, 'text', 18), text)
             b.clicked.connect(slot)
@@ -320,54 +337,31 @@ class HomePage(QWidget):
             self.body.addWidget(label(tr('Nothing recorded yet.'), 'Muted'))
             return
         ins = index.year_insights(self.conn, year)
-        fm = formats(self.conn)
         card, lay = self._card()
         lay.addWidget(label(tr('Your working days'), 'H2'))
         row = QHBoxLayout()
         row.setSpacing(12)
-        for value, caption in ((fm.t(ins.arrival % (24 * 60)) if ins.arrival is not None else '–', tr('Usual arrival')),
-                               (fm.t(ins.departure % (24 * 60)) if ins.departure is not None else '–',
-                                tr('Usual departure')),
-                               (str(ins.worked_days), tr('Days worked')),
-                               (fmt_hours(ins.longest_day[1]) if ins.longest_day else '–',
-                                tr('Longest day') + (f' ({fm.d_short(ins.longest_day[0])})' if ins.longest_day else '')),
-                               (str(ins.absence_days.get('ferie', 0)), tr('Holiday days')),
-                               (str(ins.absence_days.get('malattia', 0)), tr('Sick days')),
-                               (fmt_hours(ins.leave_minutes), tr('Leave hours'))):
+        for value, caption in self._insights(ins):
             row.addWidget(stat(value, caption))
         row.addStretch()
         lay.addLayout(row)
         self.body.addWidget(card)
-        names = [month_name(m.month)[:3] for m in months]
         grid = QGridLayout()
         grid.setSpacing(12)
         card, lay = self._card()
         lay.addWidget(label(tr('Hours worked per month'), 'H2'))
-        hours = BarChart()
-        hours.set_data(names, [m.row.lavorate for m in months], markers=[m.row.contratto for m in months],
-                       legend=[(tr('Worked'), 'bar', 'chart_a'), (tr('Contract'), 'line', 'text')],
-                       tips=[f'{month_name(m.month)}: {tr("Worked")} {fmt_hours(m.row.lavorate)} · '
-                             f'{tr("Contract")} {fmt_hours(m.row.contratto)}' for m in months])
-        lay.addWidget(hours)
+        lay.addWidget(self._hours_chart(months))
         grid.addWidget(card, 0, 0)
         card, lay = self._card()
         lay.addWidget(label(tr('Balance per month'), 'H2'))
-        balance = BarChart()
-        balance.set_data(names, [m.row.netto for m in months], signed=True,
-                         legend=[(tr('Above contract'), 'bar', 'chart_a'), (tr('Below contract'), 'bar', 'chart_b')],
-                         tips=[f'{month_name(m.month)}: {fmt_hours(m.row.netto, signed=True)}' for m in months])
-        lay.addWidget(balance)
+        lay.addWidget(self._balance_chart(months))
         grid.addWidget(card, 0, 1)
         card, lay = self._card()
         top = QHBoxLayout()
         top.addWidget(label(tr('Extra hours by activity'), 'H2'))
         top.addStretch()
         if ins.extra_by_activity:
-            from clockedin.ui.dialogs import ACTIVITIES
-            pie = PieChart()
-            order = [k for k in theme.ACTIVITY_ORDER if k in ins.extra_by_activity] + \
-                [k for k in ins.extra_by_activity if k not in theme.ACTIVITY_ORDER]
-            pie.set_data([(tr(ACTIVITIES.get(k, k)), ins.extra_by_activity[k], theme.activity_color(k)) for k in order])
+            pie = self._activity_pie(ins)
             seg = QWidget()
             seg.setObjectName('Segment')
             sl = QHBoxLayout(seg)
@@ -397,10 +391,60 @@ class HomePage(QWidget):
         grid.setColumnStretch(1, 1)
         self.body.addLayout(grid)
 
-    def _report_table(self, months: list, total) -> QTableWidget:
+    # the report's pieces, shared by the page and its PDF
+    def _insights(self, ins) -> list[tuple[str, str]]:
+        fm = formats(self.conn)
+        return [(fm.t(ins.arrival % (24 * 60)) if ins.arrival is not None else '–', tr('Usual arrival')),
+                (fm.t(ins.departure % (24 * 60)) if ins.departure is not None else '–', tr('Usual departure')),
+                (str(ins.worked_days), tr('Days worked')),
+                (fmt_hours(ins.longest_day[1]) if ins.longest_day else '–',
+                 tr('Longest day') + (f' ({fm.d_short(ins.longest_day[0])})' if ins.longest_day else '')),
+                (str(ins.absence_days.get('ferie', 0)), tr('Holiday days')),
+                (str(ins.absence_days.get('malattia', 0)), tr('Sick days')),
+                (fmt_hours(ins.leave_minutes), tr('Leave hours'))]
+
+    @staticmethod
+    def _hours_chart(months: list):
+        from clockedin.ui.charts import BarChart
+        chart = BarChart()
+        chart.set_data([month_name(m.month)[:3] for m in months], [m.row.lavorate for m in months],
+                       markers=[m.row.contratto for m in months], over='chart_over',
+                       legend=[(tr('Worked'), 'bar', 'chart_a'), (tr('Above contract'), 'bar', 'chart_over'),
+                               (tr('Contract'), 'line', 'text')],
+                       tips=[f'{month_name(m.month)}: {tr("Worked")} {fmt_hours(m.row.lavorate)} · '
+                             f'{tr("Contract")} {fmt_hours(m.row.contratto)}' +
+                             (f' · {tr("Above contract")} {fmt_hours(m.row.lavorate - m.row.contratto, signed=True)}'
+                              if m.row.lavorate > m.row.contratto else '') for m in months])
+        return chart
+
+    @staticmethod
+    def _balance_chart(months: list):
+        from clockedin.ui.charts import BarChart
+        chart = BarChart()
+        chart.set_data([month_name(m.month)[:3] for m in months], [m.row.netto for m in months], signed=True,
+                       legend=[(tr('Above contract'), 'bar', 'chart_a'), (tr('Below contract'), 'bar', 'chart_b')],
+                       tips=[f'{month_name(m.month)}: {fmt_hours(m.row.netto, signed=True)}' for m in months])
+        return chart
+
+    @staticmethod
+    def _activity_pie(ins):
+        from clockedin.ui.charts import PieChart
+        from clockedin.ui.dialogs import ACTIVITIES
+        pie = PieChart()
+        order = [k for k in theme.ACTIVITY_ORDER if k in ins.extra_by_activity] + \
+            [k for k in ins.extra_by_activity if k not in theme.ACTIVITY_ORDER]
+        pie.set_data([(tr(ACTIVITIES.get(k, k)), ins.extra_by_activity[k], theme.activity_color(k)) for k in order])
+        return pie
+
+    def _report_rows(self, months: list, total) -> tuple[list[str], list[list[str]]]:
         headers = [tr('Month'), tr('Contract'), tr('Worked'), tr('Leave'), tr('Extra'), tr('Balance')]
         rows = [(month_name(m.month) + (f' ({tr("to")} {formats(self.conn).d_short(m.row.to_date)})'
                                         if m.row.to_date else ''), m.row) for m in months] + [(tr('Total'), total)]
+        return headers, [[name, fmt_hours(r.contratto), fmt_hours(r.lavorate), fmt_hours(r.permessi),
+                          fmt_hours(r.extra, signed=True), fmt_hours(r.netto, signed=True)] for name, r in rows]
+
+    def _report_table(self, months: list, total) -> QTableWidget:
+        headers, rows = self._report_rows(months, total)
         t = QTableWidget(len(rows), len(headers))
         t.setHorizontalHeaderLabels(headers)
         t.verticalHeader().hide()
@@ -409,9 +453,8 @@ class HomePage(QWidget):
         t.setAlternatingRowColors(True)
         bold = t.font()
         bold.setBold(True)
-        for i, (name, r) in enumerate(rows):
-            for j, text in enumerate((name, fmt_hours(r.contratto), fmt_hours(r.lavorate), fmt_hours(r.permessi),
-                                      fmt_hours(r.extra, signed=True), fmt_hours(r.netto, signed=True))):
+        for i, cells in enumerate(rows):
+            for j, text in enumerate(cells):
                 item = QTableWidgetItem(text)
                 item.setTextAlignment((Qt.AlignLeft if j == 0 else Qt.AlignRight) | Qt.AlignVCenter)
                 if i == len(rows) - 1:
@@ -447,6 +490,73 @@ class HomePage(QWidget):
                 r = m.row
                 w.writerow([f'{year}-{m.month:02d}', r.contratto, r.lavorate, r.permessi, r.extra, r.netto])
             w.writerow(['total', total.contratto, total.lavorate, total.permessi, total.extra, total.netto])
+
+    def _export_pdf(self, year: int, months: list, total):
+        """The whole report (figures, charts and table) as a PDF, always in the light colours."""
+        from pathlib import Path
+        from PySide6.QtCore import QMarginsF, QUrl
+        from PySide6.QtGui import QFont, QImage, QPageLayout, QPageSize, QPdfWriter, QTextDocument
+        from PySide6.QtWidgets import QFileDialog
+        from clockedin.db import set_setting
+        folder = get_setting(self.conn, 'export.last_dir') or str(Path.home() / 'Documents')
+        path, _ = QFileDialog.getSaveFileName(self, tr('Export PDF…'), str(Path(folder) / f'hours_report_{year}.pdf'),
+                                              'PDF (*.pdf)')
+        if not path:
+            return
+        try:
+            open(path, 'wb').close()  # QPdfWriter fails silently, e.g. on a file open in a PDF reader
+        except OSError as e:
+            QMessageBox.warning(self, tr('Export PDF…'), tr_error(e))
+            return
+        set_setting(self.conn, 'export.last_dir', str(Path(path).parent))
+        doc = QTextDocument()
+        ins = index.year_insights(self.conn, year)
+        esc = html.escape
+
+        def image(name: str, chart, width: int = 560) -> str:  # fits the A4 text width
+            chart.resize(width, chart.minimumHeight())
+            img = QImage(width * 2, chart.height() * 2, QImage.Format_ARGB32)
+            img.setDevicePixelRatio(2)
+            img.fill(theme.color('surface'))
+            chart.render(img, renderFlags=QWidget.RenderFlag.DrawChildren)  # no window background
+            doc.addResource(QTextDocument.ImageResource, QUrl(name), img)
+            return f'<p><img src="{name}" width="{width}"></p>'
+
+        def table(headers, rows, bold_last=False) -> str:
+            head = ''.join(f'<th align="{"left" if j == 0 else "right"}">{esc(h)}</th>' for j, h in enumerate(headers))
+            body = ''.join('<tr>' + ''.join(
+                f'<td align="{"left" if j == 0 else "right"}">{"<b>" if bold_last and i == len(rows) - 1 else ""}'
+                f'{esc(c)}{"</b>" if bold_last and i == len(rows) - 1 else ""}</td>' for j, c in enumerate(r)) + '</tr>'
+                for i, r in enumerate(rows))
+            return f'<table width="100%" cellspacing="0" cellpadding="5" border="0">' \
+                   f'<tr style="background:#F3F3F3">{head}</tr>{body}</table>'
+
+        name = ' '.join(filter(None, (get_setting(self.conn, 'user.first_name'), get_setting(self.conn, 'user.surname'))))
+        parts = [f'<h1>{esc(tr("Hours report"))} {year}</h1>',
+                 f'<p style="color:#666666">{esc(name + " · " if name else "")}{esc(formats(self.conn).d(today(self.conn)))}</p>']
+        with theme.light_colors():
+            if months:
+                headers, rows = self._report_rows(months, total)
+                stats = self._insights(ins)
+                parts += [f'<h2>{esc(tr("Your working days"))}</h2>',
+                          table([c for _, c in stats], [[v for v, _ in stats]]),
+                          f'<h2>{esc(tr("Hours worked per month"))}</h2>', image('hours', self._hours_chart(months)),
+                          f'<h2>{esc(tr("Balance per month"))}</h2>', image('balance', self._balance_chart(months))]
+                if ins.extra_by_activity:
+                    parts += [f'<h2 style="page-break-before: always">{esc(tr("Extra hours by activity"))}</h2>',
+                              image('activity', self._activity_pie(ins), 480)]
+                parts += [f'<h2>{esc(tr("Month by month"))}</h2>', table(headers, rows, bold_last=True)]
+            else:
+                parts.append(f'<p>{esc(tr("Nothing recorded yet."))}</p>')
+        doc.setDefaultFont(QFont('Segoe UI', 9))  # not the app's font: its weight differs per theme
+        doc.setHtml('<body style="color:#262626">' + ''.join(parts) + '</body>')
+        writer = QPdfWriter(path)
+        writer.setPageLayout(QPageLayout(QPageSize(QPageSize.A4), QPageLayout.Portrait, QMarginsF(15, 15, 15, 15),
+                                         QPageLayout.Millimeter))
+        writer.setTitle(f'{tr("Hours report")} {year}')
+        writer.setCreator('cLockedIn')
+        doc.print_(writer)
+        self.main.statusBar().showMessage(tr('Saved: ') + path, 8000)
 
     def scroll_to_report(self):
         title = getattr(self, 'report_title', None)

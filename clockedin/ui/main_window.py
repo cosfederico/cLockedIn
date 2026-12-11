@@ -189,6 +189,9 @@ class MainWindow(QMainWindow):
           self.tr('Fill working days without times with the contract schedule'))
         A('autofill_day', self.tr('Autofill day'), 'bolt', self.autofill_day, 'Ctrl+Shift+F',
           self.tr('Fill the selected day with the contract schedule'))
+        A('autofill_month', self.tr('Autofill month'), 'bolt', self.autofill_month, None,
+          self.tr('Fill every working day of the month without times with the contract schedule'))
+        A('pick_date', self.tr('Go to date'), 'calendar', self.pick_date, 'Ctrl+G', self.tr('Jump to a day on the calendar'))
         A('review', self.tr('Review'), 'review', self.review, None, self.tr('Extra time found by imports: accept or reject it'))
         A('table', self.tr('Table'), 'table', lambda: self.set_mode('table'), 'Ctrl+1', self.tr('Month as a table'), True)
         A('week', self.tr('Week'), 'week', lambda: self.set_mode('week'), 'Ctrl+2', self.tr('Week as a calendar'), True)
@@ -231,6 +234,8 @@ class MainWindow(QMainWindow):
         A('updates', self.tr('Check for updates'), 'sync', lambda: self.show_about(check=True), None,
           self.tr('Look for a newer version on GitHub'))
         A('close_tab', self.tr('Close tab'), 'close', lambda: self.close_tab(self.tabs.currentIndex()), 'Ctrl+W')
+        A('next_tab', self.tr('Next tab'), 'next', lambda: self.cycle_tab(1), 'Ctrl+Tab')
+        A('prev_tab', self.tr('Previous tab'), 'prev', lambda: self.cycle_tab(-1), 'Ctrl+Shift+Tab')
 
     def _ribbon(self) -> Ribbon:
         r, a = Ribbon(), self.act
@@ -253,6 +258,8 @@ class MainWindow(QMainWindow):
         g.small(a['clear'])
         g = home.group(self.tr('Fill in'))
         g.large(a['autofill'])
+        g.small(a['autofill_day'])
+        g.small(a['autofill_month'])
         g.large(a['review'])
         g = home.group(self.tr('View'))
         g.large(a['table'])
@@ -350,8 +357,15 @@ class MainWindow(QMainWindow):
             head.addWidget(b)
         self.month_label = QLabel()
         self.month_label.setObjectName('H1')
+        self.month_label.setCursor(Qt.PointingHandCursor)
+        self.month_label.setToolTip(self.tr('Jump to a day on the calendar (Ctrl+G)'))
+        self.month_label.installEventFilter(self)  # click: calendar
         head.addWidget(self.month_label)
         head.addSpacing(10)
+        self.pick_btn = QToolButton()
+        self.pick_btn.setDefaultAction(self.act['pick_date'])
+        self.pick_btn.setIconSize(QSize(18, 18))
+        head.addWidget(self.pick_btn)
         today_btn = QPushButton(self.tr('Today'))
         today_btn.clicked.connect(self.go_today)
         head.addWidget(today_btn)
@@ -360,6 +374,10 @@ class MainWindow(QMainWindow):
         fill.setToolTip(self.act['autofill_day'].toolTip())
         fill.clicked.connect(self.autofill_day)
         head.addWidget(fill)
+        fill_month = QPushButton(theme.icon('bolt', 'text', 16), self.tr('Autofill month'))
+        fill_month.setToolTip(self.act['autofill_month'].toolTip())
+        fill_month.clicked.connect(self.autofill_month)
+        head.addWidget(fill_month)
         head.addStretch()
         seg = QWidget()
         seg.setObjectName('Segment')
@@ -415,6 +433,10 @@ class MainWindow(QMainWindow):
         elif self.tabs.widget(i) is self.timesheet:
             self._size_split()
 
+    def cycle_tab(self, step: int):
+        """Ctrl+Tab / Ctrl+Shift+Tab: the next or previous tab in the order shown, round and round."""
+        self.tabs.setCurrentIndex((self.tabs.currentIndex() + step) % self.tabs.count())
+
     def show_home(self):
         self.tabs.setCurrentWidget(self.home)
 
@@ -455,6 +477,12 @@ class MainWindow(QMainWindow):
         self.load(year, month, select=today(self.conn) if (year, month) == (today(self.conn).year,
                                                                              today(self.conn).month) else None)
         self.show_timesheet()
+
+    def follow_month(self, year: int, month: int):
+        """A month chosen in Home: the timesheet shows it too (without leaving Home)."""
+        if (year, month) != (self.model.year, self.model.month):
+            now = today(self.conn)
+            self.load(year, month, select=now if (year, month) == (now.year, now.month) else dt.date(year, month, 1))
 
     def documents_changed(self):
         self.home.refresh()
@@ -525,6 +553,35 @@ class MainWindow(QMainWindow):
         if not self.generator.submit(kind, variant, year, month, [fmt] if fmt else self._formats()):
             self.statusBar().showMessage(self.tr('Already being generated…'), 4000)
 
+    def generate_year(self, year: int, only_changed: bool):
+        """The three sheets of every month of the year with data, in the background. only_changed: just the sheets
+        never made or whose data changed since."""
+        from clockedin.archive import index
+        jobs = []
+        start = self.home._tracked_from()  # months before any data were never tracked here
+        for info in index.overview(self.conn, year):
+            if info.row is None or (year, info.month) < start:
+                continue
+            current = {d['kind']: d for d in index.current_documents(self.conn, year, info.month)
+                       if (d['variant'] or 'employer') == 'employer'}
+            for kind in ('contratto', 'reale', 'dettaglio'):
+                if not only_changed or kind not in current or index.is_stale(self.conn, current[kind]):
+                    jobs.append((kind, info.month))
+        if not jobs:
+            self.statusBar().showMessage(self.tr('{year}: every document is up to date').format(year=year), 8000)
+            return
+        months = sorted({m for _, m in jobs})
+        issues = [f'{month_name(m)}: {len(found)}' for m in months
+                  if (found := store.export_issues(self.conn, year, m, tr=tr_error))]
+        text = self.tr('Generate {n} documents for {year}?').format(n=len(jobs), year=year)
+        if issues:
+            text += '\n\n' + self.tr('Months with entries to check:') + '\n' + '\n'.join(issues)
+        if QMessageBox.question(self, self.tr('Generate all'), text) != QMessageBox.Yes:
+            return
+        for kind, m in jobs:
+            self.generate(kind, 'employer', year, m, gate=False)
+        self.home.update_spinners()
+
     def generate_all(self, year: int, month: int, fmt: str | None = None):
         """The three sheets for the employer, in one go (Word and PDF unless `fmt` says otherwise)."""
         if not self._export_gate(year, month):
@@ -591,6 +648,10 @@ class MainWindow(QMainWindow):
         self.documents_changed()
 
     def eventFilter(self, obj, event):
+        if obj is self.month_label and event.type() == event.Type.MouseButtonRelease and \
+                event.button() == Qt.LeftButton:
+            self.pick_date()
+            return True
         if (obj in (self.view, self.week) and event.type() == event.Type.KeyPress and event.key() == Qt.Key_Delete
                 and not (obj is self.view and self.view.state() == QAbstractItemView.EditingState)):
             self.clear_day()
@@ -638,6 +699,48 @@ class MainWindow(QMainWindow):
         self.select_day(d)
         self.day_menu().exec(global_pos)
 
+    def pick_date(self):
+        """A calendar under the title: the day picked opens in the table, or its week in the week view."""
+        from PySide6.QtCore import QDate
+        from PySide6.QtWidgets import QCalendarWidget, QWidgetAction
+        d = self.current_date() or dt.date(self.model.year, self.model.month, 1)
+        menu = QMenu(self)
+        cal = QCalendarWidget()
+        cal.setGridVisible(True)
+        cal.setVerticalHeaderFormat(QCalendarWidget.NoVerticalHeader)
+        cal.setMinimumSize(340, 260)
+        cal.setSelectedDate(QDate(d.year, d.month, d.day))
+        cal.clicked.connect(lambda q: (menu.close(), self.select_day(dt.date(q.year(), q.month(), q.day()))))
+        cal.activated.connect(lambda q: (menu.close(), self.select_day(dt.date(q.year(), q.month(), q.day()))))
+        action = QWidgetAction(menu)
+        action.setDefaultWidget(cal)
+        menu.addAction(action)
+        menu.setAttribute(Qt.WA_DeleteOnClose)
+        self._picker = menu  # tests reach the calendar here
+        anchor = self.month_label
+        menu.popup(anchor.mapToGlobal(anchor.rect().bottomLeft()))
+
+    def autofill_month(self):
+        """Every working day of the shown month without times or leave (future ones too), with the contract schedule
+        and its variations; days already filled stay as they are."""
+        y, m = self.model.year, self.model.month
+        first = dt.date(y, m, 1)
+        last = dt.date(y + m // 12, m % 12 + 1, 1) - dt.timedelta(days=1)
+        days = de.missing_days(self.conn, first, last, self.model.schedule, self.model.calendar,
+                               last + dt.timedelta(days=1))
+        name = f'{self.tr(MONTHS[m - 1])} {y}'
+        if not days:
+            self.statusBar().showMessage(self.tr('{month}: nothing to fill').format(month=name), 8000)
+            return
+        try:
+            de.autofill(self.conn, days, self.model.schedule, today(self.conn))
+        except ValueError as e:
+            self.show_error(tr_error(e))
+            return
+        self._after(True)
+        self.statusBar().showMessage(self.tr('{month}: {n} days filled with the contract schedule')
+                                     .format(month=name, n=len(days)), 8000)
+
     def autofill_day(self):
         """The selected day only, with the contract schedule: past, today or future (a day you know will go by the
         schedule)."""
@@ -670,6 +773,11 @@ class MainWindow(QMainWindow):
         if select and select.month == month and select.year == year:
             self.view.selectRow(select.day - 1)
         self.refresh_side()
+        home = getattr(self, 'home', None)
+        if home is not None and home.place[0] == 'month' and home.place[1:] != (year, month):
+            home.place = ('month', year, month)  # Home follows the timesheet's month
+            if self.tabs.currentWidget() is home:
+                home.refresh()
 
     def shift(self, steps: int):
         """◀ ▶: a month in the table, a week in the calendar."""

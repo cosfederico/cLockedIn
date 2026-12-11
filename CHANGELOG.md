@@ -3,6 +3,17 @@
 Notable changes to cLockedIn, newest first. Versions follow [semantic versioning](https://semver.org). Each release
 is on [GitHub](https://github.com/cosfederico/cLockedIn/releases) with its Windows installer.
 
+## Unreleased
+
+- Year page: Generate all makes every month's sheets, either only the new or changed ones or all of them again.
+- Home and the timesheet show the same month: pick a month in Home and the timesheet opens on it. Double-click a
+  month in the library to open its timesheet.
+- Ctrl+Tab and Ctrl+Shift+Tab go through the tabs in the order shown. Drag tabs to reorder them.
+- Click the month or week title, or the calendar button, to jump to any day (Ctrl+G).
+- Autofill month fills every working day of the month without times, from your schedule and its variations.
+- Hours worked per month shows the hours above the contract in red.
+- Hours report: Export PDF saves the figures, charts and table as a PDF.
+
 ## 1.0.0 — 2026-12-10
 
 First public release. cLockedIn tracks your working hours, extra hours and absences, and writes the monthly
