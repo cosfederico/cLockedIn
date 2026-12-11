@@ -52,5 +52,7 @@ Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: 
 
 [Run]
 Filename: "{app}\cLockedIn.exe"; Description: "{cm:LaunchProgram,cLockedIn}"; Flags: nowait postinstall skipifsilent
+; silent = the in-app update (the app closed itself to let it run): open the new version when done
+Filename: "{app}\cLockedIn.exe"; Flags: nowait; Check: WizardSilent
 
 ; Your data (%APPDATA%\cLockedIn) and your archive folder are kept when uninstalling.

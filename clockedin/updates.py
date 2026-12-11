@@ -64,6 +64,19 @@ def latest(timeout: float = 8) -> Release | None:
         raise UpdateError(f'unexpected answer from GitHub: {e}') from e
 
 
+def notes_for(notes: str, version: str) -> str:
+    """Release notes cut to the section of `version` when they hold a whole changelog (## 1.2.0 ... ## 1.1.0)."""
+    lines, out, inside = notes.splitlines(), [], False
+    for line in lines:
+        if line.startswith('## '):
+            found = re.match(r'##\s*v?(\d+(?:\.\d+)*)', line)
+            inside = bool(found) and parse_version(found.group(1)) == parse_version(version)
+            continue
+        if inside:
+            out.append(line)
+    return '\n'.join(out).strip() if out else notes.strip()
+
+
 def changelog() -> str:
     """CHANGELOG.md: next to the package when installed (bundled), at the repository root in a checkout."""
     here = Path(__file__).resolve().parent

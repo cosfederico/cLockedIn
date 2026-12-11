@@ -72,3 +72,9 @@ def test_about_dialog(monkeypatch):
     assert d.status.text() == 'You have the latest version.'
     d._checked(None, updates.UpdateError('could not reach GitHub: offline'))
     assert d.status.text().startswith('Could not check')
+
+
+def test_notes_cut_to_the_version():
+    whole = '# Changelog\n\n## Unreleased\n- soon\n\n## 1.2.0 — 2027-01-10\n\n### App\n- new\n\n## 1.1.0 — 2026-12-11\n- old\n'
+    assert updates.notes_for(whole, '1.2.0') == '### App\n- new'
+    assert updates.notes_for('- just this', '1.2.0') == '- just this'  # notes of one version: kept as they are
