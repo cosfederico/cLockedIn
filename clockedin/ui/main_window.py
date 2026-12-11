@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PySide6.QtCore import QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QAction, QActionGroup, QDesktopServices, QKeySequence
-from PySide6.QtWidgets import (QAbstractItemView, QApplication, QComboBox, QFileDialog, QFrame, QHBoxLayout,
+from PySide6.QtWidgets import (QAbstractItemView, QApplication, QFileDialog, QFrame, QHBoxLayout,
                                QHeaderView, QLabel, QLineEdit, QMainWindow, QMenu, QMessageBox, QPushButton, QSplitter,
                                QStackedWidget, QStyledItemDelegate, QTabBar, QTableView, QTabWidget, QToolButton,
                                QVBoxLayout, QWidget)
@@ -32,7 +32,7 @@ from clockedin.ui.day_panel import DayPanel
 from clockedin.ui.review import EvidenceImportDialog, ReviewDialog
 from clockedin.ui.dialogs import (AbsenceDialog, AutofillDialog, ExportDialog, ImportDialog, LunchDialog,
                                   SegmentDialog, SettingsDialog)
-from clockedin.ui.month_model import PLACE_COL, PLACES, SLOT_COLS, MonthModel, tr
+from clockedin.ui.month_model import SLOT_COLS, MonthModel, tr
 from clockedin.ui.widgets import TimeEdit, fit_columns
 from clockedin.ui.translator import tr_error
 
@@ -57,21 +57,6 @@ class TimeDelegate(QStyledItemDelegate):
             model.error.emit(tr_error(e))
 
 
-class PlaceDelegate(QStyledItemDelegate):
-    def createEditor(self, parent, option, index):
-        c = QComboBox(parent)
-        c.addItem('', '')
-        for value, label in PLACES.items():
-            c.addItem(tr(label), value)
-        return c
-
-    def setEditorData(self, editor, index):
-        editor.setCurrentIndex(max(0, editor.findData(index.data(Qt.EditRole))))
-
-    def setModelData(self, editor, model, index):
-        model.setData(index, editor.currentData(), Qt.EditRole)
-
-
 class MainWindow(QMainWindow):
     settings_changed = Signal()
 
@@ -94,10 +79,9 @@ class MainWindow(QMainWindow):
                                   QAbstractItemView.AnyKeyPressed)
         self.view.verticalHeader().hide()
         self.view.horizontalHeader().setSectionResizeMode(QHeaderView.Interactive)
-        self.time_delegate, self.place_delegate = TimeDelegate(self.view), PlaceDelegate(self.view)
+        self.time_delegate = TimeDelegate(self.view)
         for col in SLOT_COLS:
             self.view.setItemDelegateForColumn(col, self.time_delegate)
-        self.view.setItemDelegateForColumn(PLACE_COL, self.place_delegate)
         self.view.setContextMenuPolicy(Qt.CustomContextMenu)
         self.view.customContextMenuRequested.connect(self.context_menu)
         self.view.selectionModel().currentRowChanged.connect(lambda cur, _: self.refresh_side())
@@ -993,8 +977,9 @@ class MainWindow(QMainWindow):
         if d:
             self._after(OverrideDialog(self.conn, d, parent=self).exec())
 
-    def settings(self):
-        ok = SettingsDialog(self.conn, parent=self).exec()
+    def settings(self, page: str | None = None):
+        """page: key of the settings page to open on (e.g. 'location')."""
+        ok = SettingsDialog(self.conn, parent=self, page=page).exec()
         self._after(ok)
         if ok:
             self.set_theme(get_setting(self.conn, 'display.theme'))

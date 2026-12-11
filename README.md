@@ -163,6 +163,9 @@ Every document comes out as Word and PDF, and every version is kept.
 - **Reminders and autofill in the background.** Starts with Windows in the tray, reminds you to clock in
   and out, and can fill the day from when the computer was on. Right-click the tray icon to clock in, out
   and to lunch at the current time.
+- **Office or remote from your location (optional).** When you clock in, the app checks where you are and marks your
+  hours *Office* or *Remote*. While you are clocked in at the office it checks again, and asks if you leave without
+  clocking out. A day with both is *Hybrid*. Set your offices on a map. The hours report counts each kind of day.
 - **Import what you already have.** Old timesheets from Word or Excel (any layout, with a column mapping you
   confirm), Android call logs and Google Timeline exports. Imported time is a **proposal** until you accept it.
 - **Chat analysis (optional).** Finds work done outside office hours in a WhatsApp or Teams export, with a provider
@@ -230,8 +233,9 @@ Full history: [CHANGELOG.md](CHANGELOG.md).
 - Chat analysis runs only when you start it. Only the messages that matter (yours, outside office hours, or about
   work) are sent, and the app asks before the first send of a file to a provider. API keys are kept in Windows
   Credential Manager, never in the database.
-- Geolocation is off by default. When on, only the decision (office or remote) and the distance are saved, never
-  coordinates.
+- Location is off by default. When on, your position is never saved: the app only measures the distance from your
+  offices and keeps the result (office or remote) on your hours. The office map and address search use
+  OpenStreetMap, only while that window is open.
 
 ## Keyboard shortcuts
 

@@ -100,7 +100,8 @@ def test_profiles_and_import(tmp_path, monkeypatch):
     s, cal = load_schedule(conn), Calendar('IT')
     p = li.prepare(sheets, s, cal, dt.date(2026, 3, 31))
     li.save(conn, p, dt.date(2026, 3, 31))
-    days = {r['date']: (r['kind'], r['note'], r['luogo']) for r in conn.execute('SELECT * FROM day')}
-    assert days['2026-03-02'] == ('workday', 'demo', 'In sede')
+    days = {r['date']: (r['kind'], r['note']) for r in conn.execute('SELECT * FROM day')}
+    assert days['2026-03-02'] == ('workday', 'demo')
+    assert {r['activity'] for r in conn.execute("SELECT * FROM segment WHERE date = '2026-03-02'")} == {'office'}
     assert days['2026-03-03'][0] == 'malattia'  # English label understood
     assert {(f.code, f.date.day) for f in p.flags} == {('empty_workday', 4)}  # 8.5 h of times = 8.5 h: no mismatch

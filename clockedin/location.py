@@ -40,3 +40,16 @@ def distance_m(lat: float, lon: float, lat0: float, lon0: float) -> float:
     dp, dl = p2 - p1, math.radians(lon - lon0)
     a = math.sin(dp / 2) ** 2 + math.cos(p1) * math.cos(p2) * math.sin(dl / 2) ** 2
     return 2 * r * math.asin(math.sqrt(a))
+
+
+def offices(conn) -> list[dict]:
+    """The offices with a position: [{'name', 'lat', 'lon'}]."""
+    from clockedin.db import get_setting
+    return [o for o in get_setting(conn, 'location.offices') or []
+            if o.get('lat') is not None and o.get('lon') is not None]
+
+
+def nearest(lat: float, lon: float, places: list[dict]) -> tuple[str, float] | None:
+    """(name, metres) of the closest office, or None without offices."""
+    return min(((o.get('name') or '', distance_m(lat, lon, o['lat'], o['lon'])) for o in places),
+               key=lambda x: x[1], default=None)

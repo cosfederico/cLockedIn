@@ -451,48 +451,123 @@ def test_lunch_icon():
 
 
 def test_distance():
-    from clockedin.location import distance_m
+    from clockedin.location import distance_m, nearest
     assert abs(distance_m(46.0, 9.0, 45.0, 9.0) - 111_195) < 50
     assert 990 < distance_m(45.009, 9.0, 45.0, 9.0) < 1010
+    assert nearest(45.0, 9.0, []) is None
+    name, metres = nearest(45.001, 9.0, [{'name': 'A', 'lat': 46.0, 'lon': 9.0}, {'name': 'B', 'lat': 45.0, 'lon': 9.0}])
+    assert name == 'B' and 100 < metres < 120
 
 
-def test_position_decides_place(ctx):
+def locate_on(conn):
+    db.set_setting(conn, 'location.enabled', True)
+    db.set_setting(conn, 'location.offices', [{'name': 'HQ', 'lat': 45.0, 'lon': 9.0}])
+
+
+def seg_rows(conn, day=DAY):
+    return [(r['start'], r['end'], r['activity'], r['place_source'])
+            for r in conn.execute('SELECT * FROM segment WHERE date = ? ORDER BY start', (day.isoformat(),))]
+
+
+def test_location_at_clock_in(ctx):
     conn, s, cal = ctx
-    db.set_setting(conn, 'geolocation.enabled', True)
-    assert bg.record_position(conn, at(8, 30), 4000, s, cal) == 'Remoto'
-    assert bg.record_position(conn, at(9, 30), 300, s, cal) == 'In sede'
-    assert bg.record_position(conn, at(18, 30), 9000, s, cal) == 'In sede'  # seen at the office today
-    assert bg.last_near_time(conn, DAY) == '09:30'
+    de.set_arrival(conn, DAY, '09:00', s, DAY)
+    assert bg.location_due(conn, at(9), s, None, set()) is None  # location off
+    locate_on(conn)
+    assert bg.location_due(conn, at(9, 1), s, None, set()) == 'clock_in'
+    seg = bg.open_segment(conn, DAY)
+    assert bg.location_due(conn, at(9, 1), s, None, {seg['id']}) == 'periodic'  # failed: the periodic check retries
+    assert bg.record_position(conn, at(9, 1), 4000) == 'located'
+    assert seg_rows(conn) == [('09:00', None, 'remote', 'location')]
     payloads = [json.loads(r[0]) for r in conn.execute("SELECT payload FROM event_log WHERE kind = 'geo'")]
-    assert all(set(p) == {'distance_m', 'near'} for p in payloads)  # never coordinates
-    de.set_luogo(conn, DAY + dt.timedelta(days=1), 'In sede', s, cal)  # manual: wins
-    assert bg.record_position(conn, at(10, 0, DAY + dt.timedelta(days=1)), 9000, s, cal) is None
-    assert bg.record_position(conn, at(10, 0, dt.date(2026, 6, 20)), 100, s, cal) is None  # Saturday
+    assert payloads == [{'distance_m': 4000, 'near': False}]  # never coordinates
+    assert bg.location_due(conn, at(12), s, at(9, 1), set()) is None  # remote day: no periodic checks ...
+    db.set_setting(conn, 'location.remote_days', True)  # ... unless asked
+    assert bg.location_due(conn, at(9, 20), s, at(9, 1), set()) is None  # every 30 min
+    assert bg.location_due(conn, at(9, 31), s, at(9, 1), set()) == 'periodic'
+    assert bg.record_position(conn, at(11), 100) == 'arrived'  # reached the office: Office from now on
+    assert seg_rows(conn) == [('09:00', '11:00', 'remote', 'location'), ('11:00', None, 'office', 'location')]
+    assert db.day_places(conn, DAY, DAY) == {DAY.isoformat(): ('Ibrido', True)}  # remote and office hours
+    de.set_departure(conn, DAY, '18:00', s, DAY)
+    assert bg.location_due(conn, at(18, 30), s, None, set()) is None  # clocked out
+
+
+def test_location_follows_the_hours(ctx):
+    conn, s, cal = ctx
+    locate_on(conn)
+    thu, fri, mon = DAY + dt.timedelta(days=1), DAY + dt.timedelta(days=2), DAY + dt.timedelta(days=5)
+    de.set_arrival(conn, thu, '09:00', s, thu)
+    bg.record_position(conn, at(9, 5, thu), 50)
+    de.set_departure(conn, thu, '18:00', s, thu)  # the lunch split keeps the check
+    assert seg_rows(conn, thu) == [('09:00', '13:00', 'office', 'location'), ('14:00', '18:00', 'office', 'location')]
+    de.set_arrival(conn, fri, '09:00', s, fri)
+    bg.start_lunch(conn, fri, '13:00', s)
+    bg.record_position(conn, at(13, 0, fri), 50)
+    bg.finish_lunch(conn, fri, '14:00', s)  # back from lunch: a clock-in, checked again
+    assert bg.location_due(conn, at(14, 0, fri), s, at(13, 0, fri), set()) == 'clock_in'
+    seg = bg.open_segment(conn, fri)
+    de.edit_segment(conn, seg['id'], '14:00', None, 'remote', '', False)  # changed by hand: no check overrides it
+    assert bg.to_locate(conn, fri) == []
+    de.autofill(conn, [mon], s, mon)  # autofilling today: checked too
+    assert len(bg.to_locate(conn, mon)) == 2
+    assert bg.record_position(conn, at(10, 0, mon), 50) == 'located'
+    assert {r[2:] for r in seg_rows(conn, mon)} == {('office', 'location')}
+
+
+def test_left_the_office(ctx):
+    conn, s, cal = ctx
+    locate_on(conn)
+    de.set_arrival(conn, DAY, '09:00', s, DAY)
+    bg.record_position(conn, at(9, 5), 50)
+    assert bg.location_due(conn, at(9, 20), s, at(9, 5), set()) is None
+    assert bg.location_due(conn, at(9, 35), s, at(9, 5), set()) == 'periodic'
+    assert bg.location_due(conn, at(18, 5), s, at(17, 56), set()) is None  # after the schedule end: every 10 min
+    assert bg.location_due(conn, at(18, 6), s, at(17, 56), set()) == 'periodic'
+    assert bg.record_position(conn, at(17, 30), 30) is None  # still there
+    assert bg.record_position(conn, at(17, 40), 3000) == 'left'
+    assert seg_rows(conn)[-1] == ('09:00', None, 'office', 'location')  # nothing changes until you answer
+    assert bg.still_working(conn, at(17, 45), s) == '17:30'  # remote since last seen at the office
+    assert seg_rows(conn) == [('09:00', '17:30', 'office', 'location'), ('17:30', None, 'remote', 'location')]
     assert bg.departure_time(conn, at(19, 0)) == '19:00'
     db.set_setting(conn, 'autofill.departure_from_location', True)
-    assert bg.departure_time(conn, at(19, 0)) == '09:30'
+    assert bg.departure_time(conn, at(19, 0)) == '17:30'
+    thu = DAY + dt.timedelta(days=1)  # left after the schedule end: the overtime is remote
+    de.set_arrival(conn, thu, '09:00', s, thu)
+    bg.record_position(conn, at(9, 5, thu), 50)
+    bg.record_position(conn, at(18, 20, thu), 40)
+    assert bg.record_position(conn, at(18, 30, thu), 5000) == 'left'
+    assert bg.still_working(conn, at(18, 31, thu), s) == '18:00'
+    assert seg_rows(conn, thu)[-1] == ('18:00', None, 'remote', 'location')
 
 
-def test_controller_samples_position(controller, monkeypatch):
+def test_controller_locates(controller):
     from PySide6.QtWidgets import QApplication
     from clockedin.location import LocationUnavailable
-    c, conn, clock, entries, quits = controller
-    db.set_setting(conn, 'geolocation.enabled', True)
-    db.set_setting(conn, 'office.lat', 45.0)
-    db.set_setting(conn, 'office.lon', 9.0)
-    c.apply_settings()
-    assert c.geo_timer.isActive()
-    c.position = lambda: (45.001, 9.0)
-    c.sample_position()
+    c, conn, clock, entries, quits = controller  # clocked in at 09:02 by the reminder at launch
     app = QApplication.instance()
-    while c.geo_busy:
-        app.processEvents()
-    assert conn.execute('SELECT luogo FROM day WHERE date = ?', (DAY.isoformat(),)).fetchone()[0] == 'In sede'
+
+    def wait():
+        while c.geo_busy:
+            app.processEvents()
 
     def denied():
         raise LocationUnavailable('location access is off')
+    locate_on(conn)
     c.position = denied
-    c.sample_position()
-    while c.geo_busy:
-        app.processEvents()
-    assert 'location access is off' in c.win.statusBar().currentMessage()
+    c.locate()
+    wait()
+    assert 'location access is off' in c.win.statusBar().currentMessage() and c.pending == 'location_error'
+    c.locate()
+    assert not c.geo_busy  # a failed clock-in check waits for the periodic one
+    clock['now'] = at(9, 40)
+    c.position = lambda: (45.0003, 9.0)
+    c.locate()
+    wait()
+    assert seg_rows(conn) == [('09:02', None, 'office', 'location')]
+    clock['now'] = at(10, 15)
+    c.position = lambda: (45.1, 9.0)
+    c.locate()
+    wait()
+    assert c.pending == 'left_office' and bg.open_segment(conn, DAY) is not None  # asks; changes nothing yet
+    c.buttons[0]()  # "Yes, I clocked out": at the last time seen at the office
+    assert seg_rows(conn) == [('09:02', '09:40', 'office', 'location')]

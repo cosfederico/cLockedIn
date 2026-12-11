@@ -8,9 +8,10 @@ Left, the library tree (Home, Recent, then years with their months). Right, the 
 import datetime as dt
 import html
 
-from PySide6.QtCore import QCoreApplication, Qt, Signal
+from PySide6.QtCore import QCoreApplication, QLocale, Qt, Signal
 from PySide6.QtGui import QKeySequence
-from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QLabel, QMenu, QMessageBox,
+from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayout, QHeaderView, QLabel, QMenu,
+                               QMessageBox,
                                QPushButton,
                                QScrollArea, QSizePolicy, QSplitter, QTableWidget, QTableWidgetItem, QToolButton, QTreeWidget,
                                QTreeWidgetItem, QVBoxLayout, QWidget)
@@ -18,7 +19,7 @@ from PySide6.QtWidgets import (QAbstractItemView, QFrame, QGridLayout, QHBoxLayo
 from clockedin.archive import index, store
 from clockedin.db import get_setting, today
 from clockedin.docs.pdf import find_soffice
-from clockedin.docs.report import month_row
+from clockedin.docs.report import month_row, place_average
 from clockedin.fmt import formats
 from clockedin.i18n import N_
 from clockedin.model import fmt_hours
@@ -122,7 +123,10 @@ def stats_row(row) -> QHBoxLayout:
                                      (fmt_hours(row.permessi), tr('Leave'), None),
                                      (fmt_hours(row.extra, signed=True), tr('Extra'), 'accent' if row.extra else None),
                                      (fmt_hours(net, signed=True), tr('Balance'),
-                                      'good' if net > 0 else 'bad' if net < 0 else None)):
+                                      'good' if net > 0 else 'bad' if net < 0 else None),
+                                     (str(row.office_days), tr('Office days'), None),
+                                     (str(row.remote_days), tr('Remote days'), None),
+                                     (str(row.hybrid_days), tr('Hybrid days'), None)):
             lay.addWidget(stat(value, caption, tone))
     lay.addStretch()
     return lay
@@ -357,6 +361,16 @@ class HomePage(QWidget):
         lay.addWidget(self._balance_chart(months))
         grid.addWidget(card, 0, 1)
         card, lay = self._card()
+        lay.addWidget(label(tr('Office and remote days'), 'H2'))
+        row = QHBoxLayout()
+        row.setSpacing(12)
+        for value, caption in self._place_stats(months):
+            row.addWidget(stat(value, caption))
+        row.addStretch()
+        lay.addLayout(row)
+        lay.addWidget(self._place_chart(months))
+        grid.addWidget(card, 1, 0)
+        card, lay = self._card()
         top = QHBoxLayout()
         top.addWidget(label(tr('Extra hours by activity'), 'H2'))
         top.addStretch()
@@ -382,11 +396,11 @@ class HomePage(QWidget):
             lay.addLayout(top)
             lay.addWidget(label(tr('No extra time this year.'), 'Muted'))
         lay.addStretch()
-        grid.addWidget(card, 1, 0)
+        grid.addWidget(card, 1, 1)
         card, lay = self._card()
         lay.addWidget(label(tr('Month by month'), 'H2'))
         lay.addWidget(self._report_table(months, total))
-        grid.addWidget(card, 1, 1)
+        grid.addWidget(card, 2, 0, 1, 2)
         grid.setColumnStretch(0, 1)
         grid.setColumnStretch(1, 1)
         self.body.addLayout(grid)
@@ -428,6 +442,28 @@ class HomePage(QWidget):
         return chart
 
     @staticmethod
+    def _place_stats(months: list) -> list[tuple[str, str]]:
+        """Monthly averages of the office, remote and hybrid days."""
+        avg = place_average([m.row for m in months]) or ('–',) * 3
+        num = lambda x: QLocale().toString(x, 'f', 1) if x != '–' else x  # noqa: E731  (the system's decimal mark)
+        return [(num(a), caption) for a, caption in zip(avg, (tr('Office days per month'), tr('Remote days per month'),
+                                                              tr('Hybrid days per month')))]
+
+    @staticmethod
+    def _place_chart(months: list):
+        from clockedin.ui.charts import BarChart
+        chart = BarChart()
+        chart.set_data([month_name(m.month)[:3] for m in months], [m.row.office_days for m in months],
+                       stack=[([m.row.hybrid_days for m in months], 'place_hybrid'),
+                              ([m.row.remote_days for m in months], 'act_remote')],
+                       colors=('act_office', 'act_office'), unit=1, fmt=lambda n, signed=False: str(n),
+                       legend=[(tr('Office'), 'bar', 'act_office'), (tr('Hybrid'), 'bar', 'place_hybrid'),
+                               (tr('Remote'), 'bar', 'act_remote')],
+                       tips=[f'{month_name(m.month)}: {tr("Office")} {m.row.office_days} · {tr("Hybrid")} '
+                             f'{m.row.hybrid_days} · {tr("Remote")} {m.row.remote_days}' for m in months])
+        return chart
+
+    @staticmethod
     def _activity_pie(ins):
         from clockedin.ui.charts import PieChart
         from clockedin.ui.dialogs import ACTIVITIES
@@ -438,11 +474,13 @@ class HomePage(QWidget):
         return pie
 
     def _report_rows(self, months: list, total) -> tuple[list[str], list[list[str]]]:
-        headers = [tr('Month'), tr('Contract'), tr('Worked'), tr('Leave'), tr('Extra'), tr('Balance')]
+        headers = [tr('Month'), tr('Contract'), tr('Worked'), tr('Leave'), tr('Extra'), tr('Balance'), tr('Office days'),
+                   tr('Remote days'), tr('Hybrid days')]
         rows = [(month_name(m.month) + (f' ({tr("to")} {formats(self.conn).d_short(m.row.to_date)})'
                                         if m.row.to_date else ''), m.row) for m in months] + [(tr('Total'), total)]
         return headers, [[name, fmt_hours(r.contratto), fmt_hours(r.lavorate), fmt_hours(r.permessi),
-                          fmt_hours(r.extra, signed=True), fmt_hours(r.netto, signed=True)] for name, r in rows]
+                          fmt_hours(r.extra, signed=True), fmt_hours(r.netto, signed=True), str(r.office_days),
+                          str(r.remote_days), str(r.hybrid_days)] for name, r in rows]
 
     def _report_table(self, months: list, total) -> QTableWidget:
         headers, rows = self._report_rows(months, total)
@@ -462,7 +500,7 @@ class HomePage(QWidget):
                     item.setFont(bold)
                 t.setItem(i, j, item)
         t.resizeColumnsToContents()
-        t.horizontalHeader().setStretchLastSection(True)
+        t.horizontalHeader().setSectionResizeMode(QHeaderView.Stretch)  # full width: columns spread evenly
         t.setFixedHeight(t.horizontalHeader().height() + sum(t.rowHeight(r) for r in range(t.rowCount())) + 4)
         return t
 
@@ -486,11 +524,14 @@ class HomePage(QWidget):
             return
         with open(path, 'w', newline='', encoding='utf-8-sig') as f:
             w = csv.writer(f, delimiter=';')
-            w.writerow(['month', 'contract_min', 'worked_min', 'leave_min', 'extra_min', 'balance_min'])
+            w.writerow(['month', 'contract_min', 'worked_min', 'leave_min', 'extra_min', 'balance_min', 'office_days',
+                        'remote_days', 'hybrid_days'])
             for m in months:
                 r = m.row
-                w.writerow([f'{year}-{m.month:02d}', r.contratto, r.lavorate, r.permessi, r.extra, r.netto])
-            w.writerow(['total', total.contratto, total.lavorate, total.permessi, total.extra, total.netto])
+                w.writerow([f'{year}-{m.month:02d}', r.contratto, r.lavorate, r.permessi, r.extra, r.netto,
+                            r.office_days, r.remote_days, r.hybrid_days])
+            w.writerow(['total', total.contratto, total.lavorate, total.permessi, total.extra, total.netto,
+                        total.office_days, total.remote_days, total.hybrid_days])
 
     def _export_pdf(self, year: int, months: list, total):
         """The whole report (figures, charts and table) as a PDF, always in the light colours."""
@@ -543,6 +584,10 @@ class HomePage(QWidget):
                           table([c for _, c in stats], [[v for v, _ in stats]]),
                           f'<h2>{esc(tr("Hours worked per month"))}</h2>', image('hours', self._hours_chart(months)),
                           f'<h2>{esc(tr("Balance per month"))}</h2>', image('balance', self._balance_chart(months))]
+                places = self._place_stats(months)
+                parts += [f'<h2>{esc(tr("Office and remote days"))}</h2>',
+                          table([c for _, c in places], [[v for v, _ in places]]),
+                          image('places', self._place_chart(months))]
                 if ins.extra_by_activity:
                     parts += [f'<h2 style="page-break-before: always">{esc(tr("Extra hours by activity"))}</h2>',
                               image('activity', self._activity_pie(ins), 480)]

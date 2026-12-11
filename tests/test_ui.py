@@ -58,9 +58,8 @@ def test_month_and_inline_editing(win, qapp):
     assert m.setData(m.index(15, 1), '9:00') and m.setData(m.index(15, 4), '18:30')
     qapp.processEvents()
     assert [cell(win, 16, c) for c in (1, 2, 3, 4, 7, 10)] == ['09:00', '13:00', '14:00', '18:30', '8:30', '+0:30']
-    assert m.setData(m.index(15, 9), 'Remoto')
-    qapp.processEvents()
-    assert cell(win, 16, 9) == 'Remote'
+    assert cell(win, 16, 9) == 'Office'  # the place is what the hours say: not editable
+    assert not m.flags(m.index(15, 9)) & Qt.ItemIsEditable and not m.setData(m.index(15, 9), 'Remoto')
     assert not m.setData(m.index(15, 4), '08:00')  # before the afternoon start: refused, shown in the status bar
     assert win.statusBar().currentMessage().startswith('16/06')
     assert m.flags(m.index(17, 1)) & Qt.ItemIsEditable  # future days are editable too

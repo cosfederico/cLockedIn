@@ -164,6 +164,9 @@ Ogni documento esce in Word e in PDF, e ogni versione viene conservata.
 - **Promemoria e autocompilazione in background.** Parte con Windows nell'area di notifica, ti ricorda di timbrare
   entrata e uscita e può compilare la giornata da quando il computer era acceso. Con il tasto destro sull'icona segni
   entrata, uscita e pausa pranzo all'ora attuale.
+- **In sede o da remoto dalla posizione (facoltativo).** Quando timbri l'entrata l'app controlla dove sei e segna le
+  tue ore *In sede* o *Remoto*. Mentre lavori in sede controlla di nuovo, e ti chiede se esci senza timbrare. Un
+  giorno con entrambi è *Ibrido*. Le sedi si scelgono sulla mappa. Il report delle ore conta ogni tipo di giorno.
 - **Importa quello che hai già.** Vecchi fogli ore da Word o Excel (qualsiasi impaginazione, con una mappatura delle
   colonne che confermi tu), registro chiamate Android ed esportazioni di Google Timeline. Il tempo importato resta
   una **proposta** finché non lo accetti.
@@ -242,8 +245,9 @@ Storia completa (in inglese): [CHANGELOG.md](CHANGELOG.md).
 - L'analisi delle chat parte solo quando la avvii tu. Vengono inviati solo i messaggi che contano (i tuoi, fuori
   orario o di lavoro), e l'app chiede conferma prima del primo invio di un file a un fornitore. Le chiavi API stanno
   in Gestione credenziali di Windows, mai nel database.
-- La geolocalizzazione è spenta di default. Se attiva, si salvano solo la decisione (ufficio o remoto) e la
-  distanza, mai le coordinate.
+- La posizione è spenta di default. Se attiva, la tua posizione non viene mai salvata: l'app misura solo la
+  distanza dalle tue sedi e tiene il risultato (in sede o remoto) sulle tue ore. La mappa delle sedi e la ricerca
+  degli indirizzi usano OpenStreetMap, solo mentre quella finestra è aperta.
 
 ## Scorciatoie da tastiera
 

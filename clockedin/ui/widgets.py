@@ -1,11 +1,11 @@
-"""Input widgets: masked time field (__:__), date field (__/__/____ + calendar button), on/off switch."""
+"""Input widgets: masked time field (__:__), date field (__/__/____ + calendar button), on/off switch, position."""
 import datetime as dt
 import re
 
-from PySide6.QtCore import QDate, QPointF, QRectF, QSize, Qt, QTimer, Signal
-from PySide6.QtGui import QPainter, QPen
+from PySide6.QtCore import QDate, QPointF, QRectF, QSize, Qt, QTimer, QUrl, Signal
+from PySide6.QtGui import QDesktopServices, QPainter, QPen
 from PySide6.QtWidgets import (QCalendarWidget, QCheckBox, QComboBox, QDateEdit, QDoubleSpinBox, QFrame, QHBoxLayout,
-                               QLabel, QLineEdit, QMenu, QPushButton, QToolButton, QWidget, QWidgetAction)
+                               QLabel, QLineEdit, QMenu, QPushButton, QToolButton, QVBoxLayout, QWidget, QWidgetAction)
 
 
 class Switch(QCheckBox):
@@ -456,7 +456,8 @@ class CountryBox(QComboBox):
 
 
 class PositionField(QWidget):
-    """Latitude and longitude as two number fields (degrees), each empty until set; plus 'Use current position'."""
+    """Latitude and longitude as two number fields (degrees), each empty until set; plus a map to pick it (or find
+    the address) and 'Use current position'."""
 
     def __init__(self, lat: float | None = None, lon: float | None = None, parent=None):
         super().__init__(parent)
@@ -472,12 +473,16 @@ class PositionField(QWidget):
             box.setSingleStep(0.0001)
             box.setMinimumWidth(150)
             lay.addWidget(box)
+        on_map = QPushButton(self.tr('Map…'))
+        on_map.setToolTip(self.tr('Find the address or click the place on a map (OpenStreetMap)'))
+        on_map.clicked.connect(self._map)
         self.here = QPushButton(self.tr('Use current position'))
         self.here.setToolTip(self.tr('Ask Windows for your position now (you must be at the office)'))
         self.here.clicked.connect(self._here)
         clear = QToolButton()
         clear.setText(self.tr('Clear'))
         clear.clicked.connect(lambda: self.set_value(None, None))
+        lay.addWidget(on_map)
         lay.addWidget(self.here)
         lay.addWidget(clear)
         lay.addStretch()
@@ -493,6 +498,12 @@ class PositionField(QWidget):
             return None, None
         return self.lat.value(), self.lon.value()
 
+    def _map(self):
+        from clockedin.ui.map_picker import MapPicker
+        d = MapPicker(*self.value(), parent=self)
+        if d.exec() and d.value():
+            self.set_value(*d.value())
+
     def _here(self):
         from PySide6.QtGui import QGuiApplication
         from PySide6.QtWidgets import QMessageBox
@@ -507,3 +518,62 @@ class PositionField(QWidget):
         finally:
             QGuiApplication.restoreOverrideCursor()
         self.set_value(lat, lon)
+
+
+class LocationCheck(QWidget):
+    """'Test location' and its result, then what to do if Windows denies access: the steps and a shortcut to the
+    Windows location settings. `offices()` gives the offices to compare with (ValueError: shown as is), `radius()`
+    the radius in metres. The first test is also when Windows asks the user for permission."""
+
+    def __init__(self, offices, radius, parent=None):
+        super().__init__(parent)
+        self.offices, self.radius = offices, radius
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        row = QHBoxLayout()
+        test = QPushButton(self.tr('Test location'))
+        test.clicked.connect(self.run)
+        self.result = QLabel()
+        self.result.setWordWrap(True)
+        row.addWidget(test, 0, Qt.AlignTop)
+        row.addWidget(self.result, 1)
+        lay.addLayout(row)
+        guide = QLabel(self.tr('No access? In Windows Settings → Privacy & security → Location, turn on Location '
+                               'services and "Let desktop apps access your location".'))
+        guide.setWordWrap(True)
+        guide.setObjectName('Muted')
+        lay.addWidget(guide)
+        windows = QPushButton(self.tr('Open Windows location settings'))
+        windows.clicked.connect(lambda: QDesktopServices.openUrl(QUrl('ms-settings:privacy-location')))
+        lay.addWidget(windows, 0, Qt.AlignLeft)
+
+    def run(self) -> bool:
+        """Ask Windows for the position now (up to 15 s) and say what it would mean. True if it worked."""
+        from PySide6.QtGui import QGuiApplication
+        from PySide6.QtWidgets import QApplication
+        from clockedin import location
+        from clockedin.ui.translator import tr_error
+        self.result.setText(self.tr('Asking Windows for your position…'))
+        QApplication.processEvents()
+        QGuiApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            lat, lon = location.current_position(timeout_s=15)
+            near = location.nearest(lat, lon, self.offices())
+        except location.LocationUnavailable as e:
+            self.result.setText(self.tr('Not working: ') + tr_error(e))
+            return False
+        except ValueError as e:
+            self.result.setText(str(e))
+            return True
+        finally:
+            QGuiApplication.restoreOverrideCursor()
+        if near is None:
+            self.result.setText(self.tr('Location works. Add an office to compare your position with.'))
+            return True
+        name, metres = near
+        distance = f'{metres:.0f} m' if metres < 1000 else f'{metres / 1000:.1f} km'
+        self.result.setText(self.tr('Location works: you are {distance} from {office}, so your hours would be '
+                                    '{place}.').format(distance=distance, office=name,
+                                                       place=self.tr('Office') if metres <= self.radius()
+                                                       else self.tr('Remote')))
+        return True

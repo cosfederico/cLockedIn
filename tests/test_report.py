@@ -15,9 +15,9 @@ def setup():
     return conn
 
 
-def work(conn, d, segs, now):
+def work(conn, d, segs, now, activity='office'):
     for s, e in segs:
-        db.add_segment(conn, d, s, e, 'office', 'manual', now=now)
+        db.add_segment(conn, d, s, e, activity, 'manual', now=now)
 
 
 def test_month_to_date_and_markdown():
@@ -25,18 +25,22 @@ def test_month_to_date_and_markdown():
     now = dt.date(2026, 6, 4)  # Thursday: counts Mon 1 .. Wed 3
     work(conn, dt.date(2026, 6, 1), STD, now)
     work(conn, dt.date(2026, 6, 2), [('09:00', '13:00'), ('14:00', '19:30')], now)
-    work(conn, dt.date(2026, 6, 3), [('14:00', '18:00')], now)
+    work(conn, dt.date(2026, 6, 3), [('14:00', '18:00')], now, 'remote')
+    db.add_segment(conn, dt.date(2026, 6, 2), '20:00', '21:00', 'remote', 'manual', now=now)  # office + remote: hybrid
     db.set_day(conn, dt.date(2026, 6, 3), 'workday', permessi_min=240)
     db.add_segment(conn, dt.date(2026, 6, 1), '20:00', '21:00', 'remote', 'agent:x', status='proposed', now=now)
     r = month_row(conn, 2026, 6, now=now)
-    assert (r.contratto, r.lavorate, r.permessi, r.extra, r.netto) == (3 * 480, 1290, 240, 90, 90)
+    assert (r.contratto, r.lavorate, r.permessi, r.extra, r.netto) == (3 * 480, 1350, 240, 150, 150)
     assert r.to_date == dt.date(2026, 6, 3)
+    assert (r.office_days, r.remote_days, r.hybrid_days) == (1, 1, 1)  # the proposed hours of the 1st don't count
     assert month_row(conn, 2026, 7, now=now) is None  # not started
 
     rows = year_report(conn, 2026, now=now)
     md = to_markdown(rows)
-    assert md.splitlines()[0] == '| Mese | Contratto | Lavorate | Permessi | Extra | Netto |'
-    assert '| Giugno (al 03/06) | 24 | 21:30 | 4 | +1:30 | +1:30 |' in md
+    assert md.splitlines()[0] == ('| Mese | Contratto | Lavorate | Permessi | Extra | Netto | Giorni in sede | '
+                                  'Giorni da remoto | Giorni ibridi |')
+    assert '| Giugno (al 03/06) | 24 | 22:30 | 4 | +2:30 | +2:30 | 1 | 1 | 1 |' in md
+    assert 'Media mensile: 1,0 giorni in sede, 1,0 da remoto, 1,0 ibridi' in md
     assert '**Totale**' in md
 
 

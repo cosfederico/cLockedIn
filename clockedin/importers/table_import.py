@@ -22,7 +22,7 @@ FIELD_LABELS = {'date': N_('Date'), 'in1': N_('In 1'), 'out1': N_('Out 1'), 'in2
                 'out3': N_('Out 3'), 'hours': N_('Hours'), 'leave': N_('Leave'), 'place': N_('Place'), 'note': N_('Note'),
                 'label': N_('Absence')}
 DATE_ORDERS = ('DMY', 'MDY', 'YMD')
-OFFICE_WORDS = ('sede', 'ufficio', 'office', 'onsite', 'on site', 'presenza')
+OFFICE_WORDS = ('sede', 'ufficio', 'office', 'onsite', 'on site', 'presenza', 'ibrid', 'hybrid')
 REMOTE_WORDS = ('remot', 'home', 'casa', 'smart', 'telelavoro', 'wfh')
 
 
@@ -190,6 +190,7 @@ def minutes(v) -> int | None:
 
 
 def place(v) -> str | None:
+    """'In sede' / 'Remoto' from a place cell. A hybrid day reads as office: the file doesn't say which hours."""
     s = _norm(v)
     if any(w in s for w in OFFICE_WORDS):
         return 'In sede'

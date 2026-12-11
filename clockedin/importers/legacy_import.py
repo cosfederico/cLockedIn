@@ -120,8 +120,7 @@ def save(conn, prepared: Prepared, cutoff: dt.date) -> None:
         for d in prepared.days:
             if d.date >= cutoff and d.kind in ('workday', 'weekend') and not d.permessi_min:
                 continue  # future day with no planned absence: store nothing
-            db.set_day(conn, d.date, d.kind, luogo=d.luogo, luogo_source=d.luogo and 'import', note=d.note,
-                       permessi_min=d.permessi_min)
+            db.set_day(conn, d.date, d.kind, note=d.note, permessi_min=d.permessi_min)
             conn.execute("DELETE FROM segment WHERE date = ? AND source = 'migration'", (d.date.isoformat(),))
             if d.segments or d.kind not in ('workday', 'weekend') or d.permessi_min:
                 drop_autofill(conn, d.date)  # the file is the real record of the day

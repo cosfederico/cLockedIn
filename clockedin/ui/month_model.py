@@ -23,8 +23,8 @@ def tr(text: str) -> str:
 COLUMNS = [N_('Date'), N_('Morning in'), N_('Morning out'), N_('Afternoon in'), N_('Afternoon out'), N_('Evening in'), N_('Evening out'),
            N_('Hours'), N_('Leave'), N_('Place'), N_('Extra')]
 SLOT_COLS = {1: 'm_in', 2: 'm_out', 3: 'a_in', 4: 'a_out'}
-PLACE_COL = 9
-PLACES = {'In sede': N_('Office'), 'Remoto': N_('Remote')}  # stored value -> UI label
+PLACE_COL = 9  # read only: the place is what the day's hours say (their activity, office or remote)
+PLACES = {'In sede': N_('Office'), 'Remoto': N_('Remote'), 'Ibrido': N_('Hybrid')}  # document value -> UI label
 KIND_TEXT = {'ferie': N_('Holiday'), 'festivita': N_('Public holiday'), 'malattia': N_('Sick'), 'absence': N_('Absence'),
              'permesso_full': N_('Leave (full day)')}
 WEEKDAYS = [N_('Mon'), N_('Tue'), N_('Wed'), N_('Thu'), N_('Fri'), N_('Sat'), N_('Sun')]
@@ -55,6 +55,7 @@ class DayRow:
     future: bool = False
     tooltip: str = ''
     segments: list = field(default_factory=list)
+    located: bool = False  # the place was confirmed by a location check
 
 
 def _main_cells(main, date, schedule, t=b.hhmm) -> tuple[list[str], bool]:
@@ -140,6 +141,7 @@ class MonthModel(QAbstractTableModel):
         texts[7] = fmt_hours(total(v.worked)) if v.worked else ''
         texts[8] = fmt_hours(v.permessi) if v.permessi else ''
         texts[9] = tr(PLACES.get(v.luogo, '')) if v.luogo else ''
+        row.located = v.located
         if v.date < self.now and (v.worked or v.figures.contract) and v.figures.extra:  # today isn't over yet
             texts[10] = fmt_hours(v.figures.extra, signed=True)
         past = v.date < self.now
@@ -173,9 +175,13 @@ class MonthModel(QAbstractTableModel):
         if role == Qt.DisplayRole:
             return row.texts[col]
         if role == Qt.EditRole:
-            if col == PLACE_COL:
-                return next((k for k, v in PLACES.items() if tr(v) == row.texts[col]), '')
             return row.raw.get(col, '')
+        if col == PLACE_COL and row.located:
+            if role == Qt.DecorationRole:
+                from clockedin.ui import theme
+                return theme.icon('pin', 'accent', 16)
+            if role == Qt.ToolTipRole:
+                return tr('Confirmed by your location')
         if role == Qt.BackgroundRole and row.state in COLORS:
             return QBrush(COLORS[row.state])
         if role == Qt.ForegroundRole and row.future:
@@ -195,7 +201,7 @@ class MonthModel(QAbstractTableModel):
         if not index.isValid():
             return f
         row, col = self.rows[index.row()], index.column()
-        if (col in SLOT_COLS and row.editable) or (col == PLACE_COL and row.kind not in b.FULL_ABSENCE):
+        if col in SLOT_COLS and row.editable:
             f |= Qt.ItemIsEditable
         return f
 
@@ -208,8 +214,6 @@ class MonthModel(QAbstractTableModel):
                 if str(value) == self.data(index, Qt.EditRole):
                     return False
                 de.set_cell(self.conn, row.date, SLOT_COLS[col], str(value), self.schedule, self.now)
-            elif col == PLACE_COL:
-                de.set_luogo(self.conn, row.date, value or None, self.schedule, self.calendar)
             else:
                 return False
         except de.EditError as e:
@@ -234,4 +238,5 @@ class MonthModel(QAbstractTableModel):
         upto = f" ({tr('to')} {self.fm.d_short(r.to_date)})" if r.to_date else ''
         return (f"{tr('Contract')} {fmt_hours(r.contratto)} · {tr('Worked')} {fmt_hours(r.lavorate)} · "
                 f"{tr('Leave')} {fmt_hours(r.permessi)} · {tr('Extra')} {fmt_hours(r.extra, signed=True)} · "
-                f"{tr('Net')} {fmt_hours(r.netto, signed=True)}{upto}")
+                f"{tr('Net')} {fmt_hours(r.netto, signed=True)} · {tr('Office days')} {r.office_days} · "
+                f"{tr('Remote days')} {r.remote_days} · {tr('Hybrid days')} {r.hybrid_days}{upto}")

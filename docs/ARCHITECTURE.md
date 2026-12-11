@@ -14,7 +14,7 @@ The app was built in stages; each section below describes one of them.
 | 4 | Background: tray, autostart, prompts, autofill |
 | 5 | Importers: calls CSV, Google Timeline |
 | 6 | Agent: chat analysis |
-| 7 | Geolocation |
+| 7 | Location |
 | 8 | Calendar view |
 | 9 | Archive browser and search |
 | 10 | Generic `.docx`/`.xlsx` import with column mapping |
@@ -92,8 +92,8 @@ Given a reference Contract/Real pair of an existing month, the regenerated docum
 
 | Module | What |
 |---|---|
-| `clockedin/day_edit.py` | Editing operations, independent of the UI and validated, each in one transaction: arrival (an open interval until the departure), departure (closing a live arrival assumes the schedule's lunch break), inline morning/afternoon cell edits, lunch helper (start + duration, or skipped), absences over a date range (weekends skipped, public holidays kept, partial permesso in hours, sick-but-worked), place, extra hours, clear day |
-| `clockedin/ui/main_window.py` | Month navigation with *Import timesheets* (preview of flagged rows) and *Autofill* buttons, the day table with the Real-document columns and spreadsheet-like inline editing (times, place), context menu and *Day* menu (absence, lunch, extra hours, clear), totals line (contract, worked, leave, extra, net to date), *File* menu (export month with the export gate, hours report, backup, settings) |
+| `clockedin/day_edit.py` | Editing operations, independent of the UI and validated, each in one transaction: arrival (an open interval until the departure), departure (closing a live arrival assumes the schedule's lunch break), inline morning/afternoon cell edits, lunch helper (start + duration, or skipped), absences over a date range (weekends skipped, public holidays kept, partial permesso in hours, sick-but-worked), extra hours, clear day. There is no place to edit: a day's Place is what its hours say (office, remote, or hybrid with both) |
+| `clockedin/ui/main_window.py` | Month navigation with *Import timesheets* (preview of flagged rows) and *Autofill* buttons, the day table with the Real-document columns and spreadsheet-like inline editing (times; Place is read only, with a pin when location confirmed it), context menu and *Day* menu (absence, lunch, extra hours, clear), totals line (contract, worked, leave, extra, net to date), *File* menu (export month with the export gate, hours report, backup, settings) |
 | `clockedin/ui/widgets.py` | Time field `__:__` (digits only: `1830` → 18:30, `18` → 18:00; AM/PM when chosen) and date field with the separators already in place (`16122026` fills day, month, year; Tab walks the parts, then the next field) plus a calendar button. The table cells use the same time field |
 | `clockedin/ui/month_model.py` | Table model. Absences without work fill the whole row. Row tints: missing times (red), absence (blue), non-working day (grey), proposed (blue), autofilled (yellow); future days greyed but editable (plans, known shifts); today bold |
 | `clockedin/ui/day_panel.py` | Selected day: its intervals with activity, source, status and note; add / edit / delete / confirm; a 24 h timeline with the expected schedule outlined |
@@ -113,7 +113,7 @@ Intervals with no departure yet ("open") are kept but never counted until closed
 | `clockedin/autostart.py` | Start with Windows: per-user `Run` registry value with `--autostart` (opens in the tray). No admin rights |
 | `clockedin/app.py` | One running app per database: a second launch brings the first to the front |
 
-All of it is controlled from *File → Settings*: *Background* (start with Windows, autofill, shutdown, location) and *Notifications* (each reminder and its interval, the windows at start and exit, update notices).
+All of it is controlled from *File → Settings*: *Background* (start with Windows, autofill, shutdown), *Location* and *Notifications* (each reminder and its interval, the windows at start and exit, update notices).
 
 ## Stage 5: evidence importers
 
@@ -126,7 +126,7 @@ document).
 | Module | What |
 |---|---|
 | `clockedin/importers/calls.py` | Android call log: answered calls only; calls less than 60 s apart are one block; on working days only the time outside the expected schedule counts (lunch included), and a piece cut at a schedule boundary must last 60 s (a call ending at 18:00:50 adds nothing; one starting in the 18:00 minute extends the afternoon); on non-working days the whole call counts; minutes truncated |
-| `clockedin/importers/timeline.py` | Google Timeline (on-device export): visits within 200 m of the office (*Settings → Office position*). Working day: the last office departure counts from the schedule end if at least 10 min after it. Non-working day: office visits count entirely. Optionally fills Place (office / remote) where empty |
+| `clockedin/importers/timeline.py` | Google Timeline (on-device export): visits within 200 m of an office (*Settings → Location*). Working day: the last office departure counts from the schedule end if at least 10 min after it. Non-working day: office visits count entirely. Optionally sets Office / Remote on the autofilled hours of those days |
 | `clockedin/importers/common.py` | Source files copied into `Archivio/Fonti/<kind>/` once (SHA-256), import runs with proposal / accepted / rejected counts, proposals minus recorded time, review actions |
 | `clockedin/ui/review.py` | Import dialog (period, place option) and the review screen (check, accept, reject, edit) |
 
@@ -152,18 +152,38 @@ app asks for confirmation, naming the provider and the size. Findings come back 
 
 Settings → *Chat analysis*: provider, endpoint, model, API key, your names in chats, parallel parts.
 
-## Stage 7: geolocation
+## Stage 7: location
 
-Optional and off by default (*Settings → Background*). With Windows location permission the app samples the position
-at launch and every 60 min: if any sample today is within 1 km of the office, the day's Place is *office*, otherwise
-*remote*. A Place set by hand always wins. Only the decision and the distance are logged, never coordinates.
-*Settings → General → Use current position* saves the office position. With autofill on, the departure can be the
-last time you were seen near the office instead of the exit time.
+Optional and off by default (*Settings → Location*, and a step of the first-run wizard, where turning it on asks
+Windows for permission at once). The hours are the only source of truth for the place: each interval's activity is
+*office* or *remote*, and a day's Place (the LUOGO column) is *office* or *remote* when all its hours are, *hybrid*
+with both. It is never stored or edited on its own (the old `day.luogo` columns are dropped by the migration).
+
+With Windows location permission the app checks the position at clock-in: the app start with autofill, a clock-in
+from the tray or a notification, a clock-in time typed in the table or the day panel, the end of a lunch break, and
+*Autofill day* on today. The running interval (and today's autofilled hours) become *office* when within the radius
+(default 500 m) of any office, else *remote*, marked `place_source = 'location'`, shown with a pin. Changing such an
+interval's activity asks first and marks it `'user'`: no later check overrides it. A failed check is a warning
+notification (once a day per error) and is retried by the periodic check.
+
+While clocked in at the office the position is checked again every 30 min (10 min after the schedule end). Away from
+every office: a notification asks *Did you clock out?* and nothing changes until you answer. *Yes* clocks out at the
+last time seen at the office; *No, still working* makes the time since then remote (if you left after the schedule
+end, the overtime is remote from the schedule end). Optionally the check also runs on remote days: reaching an office
+makes the hours office from then on. Only the distance and the outcome are logged, never coordinates; the offices'
+positions are the only coordinates saved. The page has a *Test location* button and a shortcut to the Windows
+location settings. An office's position comes from *Use current position*, typed coordinates, or a map: OpenStreetMap
+tiles drawn by Qt (no web engine) with Nominatim address search, only while the map window is open.
+
+The hours report counts office, remote and hybrid days per month, with the monthly averages.
 
 | Module | What |
 |---|---|
-| `clockedin/location.py` | Windows Location (WinRT `Geolocator`) in a worker thread; denied / unavailable become a clear message |
-| `clockedin/background.py` | `record_position`, `last_near_time`, `departure_time` |
+| `clockedin/location.py` | Windows Location (WinRT `Geolocator`); denied / unavailable become a clear message; the offices and the nearest one |
+| `clockedin/background.py` | `location_due`, `to_locate`, `record_position`, `still_working`, `last_near_time`, `departure_time` |
+| `clockedin/ui/tray.py` | `Controller.locate`: the check in a worker thread, the error and *left the office* notifications |
+| `clockedin/ui/map_picker.py` | The office map: tiles, drag, zoom, click to pin, address search |
+| `clockedin/ui/widgets.py` | `PositionField` (coordinates, *Map…*, *Use current position*), `LocationCheck` (test + permission help) |
 
 ## Stage 8: week calendar
 
@@ -183,7 +203,7 @@ click a day to show it in the day panel. ◀ ▶ move by a week. (`clockedin/ui/
 | Extra hours | Every out-of-schedule piece over any period, filtered by activity, text and minimum length, with totals and CSV export |
 | Days | Any period; incomplete days, shortfall without leave, days with notes |
 | Sources | Imported files with their period, runs, proposals accepted / rejected |
-| History | Every change to days and times with its origin (you, import, autofill, review, geolocation, restore, undo). **Undo** reverts the whole operation (e.g. an import) and refuses if a row changed again later |
+| History | Every change to days and times with its origin (you, import, autofill, review, location, restore, undo). **Undo** reverts the whole operation (e.g. an import) and refuses if a row changed again later |
 
 *Search* (the box at the top right, Ctrl+K): notes, evidence quotes, chat messages and document names; double-click jumps to the day or
 opens the file.

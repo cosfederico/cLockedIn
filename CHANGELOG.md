@@ -3,6 +3,32 @@
 Notable changes to cLockedIn, newest first. Versions follow [semantic versioning](https://semver.org). Each release
 is on [GitHub](https://github.com/cosfederico/cLockedIn/releases) with its Windows installer.
 
+## Unreleased
+
+### Location
+- New *Settings → Location* page. Your position is never saved: the app only measures the distance from your
+  offices and keeps the result. You can add several offices (near any of them counts as the office) and set the
+  radius. A *Test location* button shows what the app sees, and a shortcut opens the Windows location settings.
+- Set an office's position on a map: search the address, or click the place (OpenStreetMap, only while the map is
+  open). *Use current position* still works when you are there.
+- The first-run setup has its own *Location* step. Turning it on asks Windows for permission right away and shows
+  whether it works.
+- The position is checked when you clock in: at start with autofill, from the tray or a notification, when you type
+  the clock-in time, back from lunch, and when you autofill today. Your hours become *Office* or *Remote* and show a
+  pin. If you change one of them, the app asks first. If the check fails, a warning notification says why.
+- While you are clocked in at the office it checks again, every 30 minutes (every 10 after the schedule end). If you
+  have left, a notification asks *Did you clock out?*. Nothing changes until you answer. *Yes* clocks you out at
+  the last time you were seen there. *No, still working* makes the time since then remote; if you left after the
+  schedule end, the overtime is remote from the schedule end. As an option, it also checks on remote days:
+  reaching the office makes your hours *Office* from then on.
+
+### Office and remote
+- *Place* always comes from your hours and can no longer be set on its own, so the two can't disagree: *Office*,
+  *Remote*, or *Hybrid* when a day has both. To change it, change the hours' activity. Archived documents show as
+  out of date once: generate them again.
+- The month pages, the status line and the hours report (on screen, PDF, CSV and in the archive) count your office,
+  remote and hybrid days. The year adds the monthly averages and a chart.
+
 ## 1.2.1 — 2026-12-11
 
 - The app tidies up after itself in the Windows temporary folder: at each start it deletes what it left there more

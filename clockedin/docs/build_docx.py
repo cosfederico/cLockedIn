@@ -14,7 +14,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 
-from clockedin.db import DEFAULT_SETTINGS, get_setting, today
+from clockedin.db import DEFAULT_SETTINGS, day_places, get_setting, today
 from clockedin.docs.labels import LABELS, labels
 from clockedin.fmt import Formats, formats
 from clockedin.model import DAY, Interval, fmt_hours, subtract, to_interval, total, union
@@ -45,11 +45,12 @@ class Seg:
 class DayView:
     date: dt.date
     kind: str
-    luogo: str | None
+    luogo: str | None  # 'In sede' / 'Remoto': what the day's hours say (never stored)
     permessi: int
     segments: list[Seg]
     figures: DayFigures
     future: bool  # today or later: the Real doc shows no work yet (§2.5)
+    located: bool = False  # the place was confirmed by a location check
 
     @property
     def worked(self) -> list[Interval]:
@@ -65,6 +66,7 @@ def load_month(conn, year: int, month: int, schedule: Schedule, calendar: Calend
                           ' AND "end" IS NOT NULL ORDER BY date, start', rng):
         segs.setdefault(s['date'], []).append(Seg(s['start'], s['end'], s['activity'], s['note'],
                                                   bool(s['note_private']), s['source'], s['evidence']))
+    places = day_places(conn, first, last)
     out = []
     for n in range(last.day):
         date = first + dt.timedelta(days=n)
@@ -73,7 +75,8 @@ def load_month(conn, year: int, month: int, schedule: Schedule, calendar: Calend
         permessi = d['permessi_min'] if d else 0
         day_segs = segs.get(key, [])
         fig = day_figures(date, kind, [(s.start, s.end) for s in day_segs], permessi, schedule)
-        out.append(DayView(date, kind, d['luogo'] if d else None, permessi, day_segs, fig, date >= now))
+        place, located = places.get(key, (None, False))
+        out.append(DayView(date, kind, place, permessi, day_segs, fig, date >= now, located))
     return out
 
 

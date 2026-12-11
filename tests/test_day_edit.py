@@ -103,12 +103,12 @@ def test_absences(ctx):
                      '2026-12-28': 'ferie', '2026-12-29': 'ferie'}  # weekend and Santo Stefano (Sat) skipped
     assert len(changed) == 5
     de.set_absence(conn, D, D, 'permesso', s, cal, minutes=120)
-    de.set_luogo(conn, D, 'Remoto', s, cal)
+    de.set_note(conn, D, 'dentist', s, cal)
     row = conn.execute('SELECT * FROM day WHERE date = ?', (D.isoformat(),)).fetchone()
-    assert (row['kind'], row['permessi_min'], row['luogo']) == ('workday', 120, 'Remoto')
+    assert (row['kind'], row['permessi_min'], row['note']) == ('workday', 120, 'dentist')
     de.set_absence(conn, D, D, 'permesso', s, cal)
     row = conn.execute('SELECT * FROM day WHERE date = ?', (D.isoformat(),)).fetchone()
-    assert (row['kind'], row['permessi_min'], row['luogo']) == ('permesso_full', 480, 'Remoto')
+    assert (row['kind'], row['permessi_min'], row['note']) == ('permesso_full', 480, 'dentist')
     de.set_absence(conn, D, D, 'malattia', s, cal, sick_but_worked=True)
     row = conn.execute('SELECT * FROM day WHERE date = ?', (D.isoformat(),)).fetchone()
     assert (row['kind'], row['sick_but_worked']) == ('workday', 1)

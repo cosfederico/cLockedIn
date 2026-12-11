@@ -102,6 +102,10 @@ class DayPanel(QWidget):
             for j, text in enumerate((fm.t(s['start']), fm.t(s['end']) if s['end'] else '…', self.tr(ACTIVITIES.get(s['activity'], s['activity'])),
                                       s['source'], s['status'], note)):
                 self.table.setItem(i, j, QTableWidgetItem(text))
+            if s['place_source'] == 'location':  # the activity cell gets the location badge
+                item = self.table.item(i, 2)
+                item.setIcon(theme.icon('pin', 'accent', 16))
+                item.setToolTip(self.tr('Confirmed by your location'))
         now = today(self.conn)
         now_min = dt.datetime.now().hour * 60 + dt.datetime.now().minute
         blocks = []

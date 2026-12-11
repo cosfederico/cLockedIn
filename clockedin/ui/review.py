@@ -44,7 +44,7 @@ class EvidenceImportDialog(QDialog):
             w.dateChanged.connect(self._count)
         form.addRow(self.tr('From'), self.first)
         form.addRow(self.tr('To'), self.last)
-        self.fill_places = QCheckBox(self.tr('Also fill Place (office / remote) on days where it is empty'))
+        self.fill_places = QCheckBox(self.tr('Also set Office / Remote on the autofilled hours of those days'))
         self.fill_places.setChecked(True)
         self.fill_places.setVisible(kind == 'timeline')
         form.addRow('', self.fill_places)
@@ -74,7 +74,7 @@ class EvidenceImportDialog(QDialog):
                 {'from': self.first.value().isoformat(), 'to': self.last.value().isoformat()}, today(self.conn))
             if self.kind == 'timeline' and self.fill_places.isChecked():
                 timeline.apply_places(self.conn, {d: p for d, p in self.places.items() if self._in_range(d)},
-                                      self.schedule, self.calendar, today(self.conn))
+                                      today(self.conn))
         except (ValueError, OSError) as e:
             QMessageBox.warning(self, self.windowTitle(), self.tr('Nothing was imported:') + f'\n{tr_error(e)}')
             return

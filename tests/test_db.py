@@ -5,6 +5,40 @@ import pytest
 from clockedin import db
 
 
+def old_db(path: str, version: int):
+    """A database as an older release left it: the first `version` migrations only."""
+    import sqlite3
+    conn = sqlite3.connect(path)
+    for ddl in db.MIGRATIONS[:version]:
+        conn.executescript(ddl)
+    conn.execute(f'PRAGMA user_version = {version}')
+    return conn
+
+
+def test_location_settings_migration(tmp_path):
+    """The one office of older releases becomes the first of the offices list; the place stays with the hours."""
+    path = str(tmp_path / 'old.db')
+    conn = old_db(path, len(db.MIGRATIONS) - 1)
+    conn.executemany('INSERT INTO settings VALUES (?, ?)', [
+        ('office.lat', '45.5'), ('office.lon', '9.25'), ('office.label', '"HQ"'), ('geolocation.enabled', 'true'),
+        ('office.geo_radius_m', '800'), ('geolocation.interval_min', '60')])
+    conn.commit()
+    conn.close()
+    conn = db.connect(path)
+    assert db.get_setting(conn, 'location.offices') == [{'name': 'HQ', 'lat': 45.5, 'lon': 9.25}]
+    assert not {'luogo', 'luogo_source'} & {r[1] for r in conn.execute('PRAGMA table_info(day)')}  # no stored place
+    assert (db.get_setting(conn, 'location.enabled'), db.get_setting(conn, 'location.radius_m')) == (True, 800)
+    assert conn.execute("SELECT count(*) FROM settings WHERE key LIKE 'office.%' OR key LIKE 'geolocation.%'"
+                        ).fetchone()[0] == 0
+    db.add_segment(conn, dt.date(2026, 8, 3), '09:00', '13:00', 'remote', 'manual', place_source='location')
+    assert db.day_places(conn, dt.date(2026, 8, 1), dt.date(2026, 8, 31)) == {'2026-08-03': ('Remoto', True)}
+    unset = old_db(str(tmp_path / 'unset.db'), len(db.MIGRATIONS) - 1)
+    unset.execute("INSERT INTO settings VALUES ('office.lat', 'null')")
+    unset.commit()
+    unset.close()
+    assert db.get_setting(db.connect(str(tmp_path / 'unset.db')), 'location.offices') == []
+
+
 def test_migrations_run_once(tmp_path):
     path = str(tmp_path / 'x.db')
     db.connect(path).close()
@@ -82,13 +116,12 @@ def test_migration_renames_pure_documents(tmp_path):
 def test_cleanup_migration_drops_autofill_on_absences(tmp_path):
     """Databases from before the fix lose autofilled hours left on whole-day absences, and nothing else."""
     path = str(tmp_path / 'old.db')
-    conn = db.connect(path)
+    conn = old_db(path, next(i for i, m in enumerate(db.MIGRATIONS) if 'one-time cleanup' in m))
     conn.execute("INSERT INTO day (date, kind, sick_but_worked) VALUES ('2026-08-10', 'ferie', 0), "
                  "('2026-08-11', 'workday', 0)")
     for d in ('2026-08-10', '2026-08-11'):
         conn.execute("INSERT INTO segment (date, start, \"end\", activity, source, status) VALUES "
                      "(?, '09:00', '13:00', 'office', 'autofill', 'confirmed')", (d,))
-    conn.execute(f'PRAGMA user_version = {len(db.MIGRATIONS) - 1}')  # as before the cleanup
     conn.commit()
     conn.close()
     conn = db.connect(path)
