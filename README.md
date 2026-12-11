@@ -56,10 +56,11 @@ holiday data, translations, PDF rendering, the changelog entry for this version,
 
 1. Set the version in `clockedin/__init__.py` and add its section to `CHANGELOG.md` (the build refuses otherwise).
 2. Build the installer (above) and commit.
-3. Tag and publish, attaching the installer (its name must end in `-setup.exe` for the in-app updater):
+3. Tag and publish, attaching the installer (its name must end in `-setup.exe` for the in-app updater). The app
+   finds only a published release (not a draft or pre-release) of a public repository:
    ```
-   git tag v1.0.0 && git push origin main v1.0.0
-   gh release create v1.0.0 dist\cLockedIn-1.0.0-setup.exe --title "cLockedIn 1.0.0" --notes-file CHANGELOG.md
+   git tag v1.1.0 && git push origin main v1.1.0
+   gh release create v1.1.0 dist\cLockedIn-1.1.0-setup.exe --title "cLockedIn 1.1.0" --notes-file CHANGELOG.md
    ```
 
 ## Setup
@@ -303,11 +304,15 @@ The look and the organisation follow familiar Office and Acrobat patterns (`cloc
   tooltip and, where it makes sense, a shortcut; double-click a ribbon tab to fold the ribbon. Search box at the top
   right (Ctrl+K).
 - **Document tabs** below the ribbon: *Home*, *Timesheet* (the month table or week, with the day panel and a message
-  bar when imports left something to review) and closable tabs for previews and the archive (Ctrl+W).
+  bar when imports left something to review) and closable tabs for previews and the archive (Ctrl+W). Ctrl+Tab and
+  Ctrl+Shift+Tab go through the tabs in the order shown; drag a tab to move it.
 - **Home** (`home.py`), the start page: a library tree (Home, Recent files, years, months with their file count).
   *Home* greets you with this month's figures, anything to check before sending, the month's four document cards
   and the recent files. A *year* shows twelve month tiles (balance, files, out-of-date files, missing days,
-  proposals; months before you started tracking are *Not tracked*). A *month* shows its figures, one card per
+  proposals; months before you started tracking are *Not tracked*) and *Generate all* for the whole year (*Only new
+  or changed*, or *Regenerate all*), in the background. Home and the timesheet show the same month: choosing a month
+  here opens it in the timesheet, moving in the timesheet moves Home, and a double-click on a month in the tree
+  opens its timesheet. A *month* shows its figures, one card per
   document (up to date / data changed since / not generated yet; preview, generate or regenerate — one click makes
   the Word file and the PDF in the background while the button turns, the app stays usable —, save a copy, open, show in folder, mark final or sent, delete, edit the data) and every file with all its versions
   (right-click: restore an older version, restore the month data a file was made from, or delete; Delete removes
@@ -327,14 +332,17 @@ The look and the organisation follow familiar Office and Acrobat patterns (`cloc
   much of the note as fits (cut with …); a line marks the current time.
 - **Hours report on the year page** (`home.py`, `charts.py`): below the month tiles, your usual arrival and
   departure, days worked, longest day, holiday and sick days, leave hours; hours worked per month against the
-  contract, balance per month, extra hours by activity (a ring chart in hours or %), the month-by-month table; *Export CSV* and *Save to
-  archive*. *Documents → Hours report* opens it.
+  contract (the hours above it in red), balance per month (red above the contract, blue below), extra hours by
+  activity (a ring chart in hours or %), the month-by-month table; *Export CSV*, *Export PDF* (all of it on A4, in
+  light colours) and *Save to archive*. *Documents → Hours report* opens it.
 - **Structured inputs** (`widgets.py`): hours are time ranges of two time fields with add/remove buttons (week,
   variations, special schedule; *Copy Monday to Tuesday–Friday*), the holiday country is a list of countries by
   name, the office position is two coordinate fields with *Use current position*. No free text is parsed.
 - **Settings** as a category list (You, Documents, Appearance, Background, Chat analysis).
+- **Go to a date**: click the month or week title, or the calendar button next to it (Ctrl+G), and pick a day.
 - **Autofill one day**: the *Autofill day* button next to *Today*, or right-click a day in the table or the week view
-  (past, today or future days: a day you know goes by the schedule). Future days can be filled in ahead like
+  (past, today or future days: a day you know goes by the schedule). **Autofill month** fills every working day of
+  the month without times, future ones too, from the schedule and its variations. Future days can be filled in ahead like
   any other; documents and reports count a day once it has passed. In the day panel the Delete key removes the selected
   intervals.
 - **Light and dark themes** (a blue accent on neutral, soft greys), switched at once

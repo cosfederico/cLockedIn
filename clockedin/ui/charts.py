@@ -1,8 +1,9 @@
 """Small charts for the dashboards, painted with Qt (no chart library): thin bars on a recessive grid, one axis,
 a legend when there is more than one thing to tell apart, and the exact value on hover.
 
-Colours come from the theme: chart_a (blue, the main series or 'more than the contract') and chart_b (orange,
-'less than the contract'); both validated for colour-blind separation and contrast in light and dark mode."""
+Colours come from the theme: chart_a (blue, the main series, or 'less than the contract'), chart_over (red, 'more than
+the contract') and chart_b (orange, the default for negative bars); each validated against chart_a for colour-blind
+separation and contrast in light and dark mode."""
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen
 from PySide6.QtWidgets import QSizePolicy, QToolTip, QWidget
@@ -21,20 +22,26 @@ def _nice_step(span: float, ticks: int = 4) -> float:
 
 class BarChart(QWidget):
     """One bar per category (minutes), optionally a marker per bar (e.g. the contract) and signed values
-    (bars above the line in chart_a, below in chart_b)."""
+    (bars above the line in chart_a, below in chart_b). With `over`, the part of a bar above its marker is drawn in
+    that colour, so what goes beyond the contract stands out."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
         self.labels, self.values, self.markers, self.signed, self.legend = [], [], None, False, []
+        self.over: str | None = None
+        self.colors = ('chart_a', 'chart_b')
         self.tips: list[str] = []
         self.setMinimumHeight(220)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setMouseTracking(True)
 
     def set_data(self, labels: list[str], values: list[int], markers: list[int] | None = None, signed: bool = False,
-                 legend: list[tuple[str, str, str]] | None = None, tips: list[str] | None = None) -> None:
-        """legend: (text, 'bar' or 'line', colour token). tips: hover text per bar."""
-        self.labels, self.values, self.markers, self.signed = labels, values, markers, signed
+                 legend: list[tuple[str, str, str]] | None = None, tips: list[str] | None = None,
+                 over: str | None = None, colors: tuple[str, str] = ('chart_a', 'chart_b')) -> None:
+        """legend: (text, 'bar' or 'line', colour token). tips: hover text per bar. over: colour token for the part of
+        a bar above its marker. colors: tokens for positive and negative bars."""
+        self.labels, self.values, self.markers, self.signed, self.over = labels, values, markers, signed, over
+        self.colors = colors
         self.legend, self.tips = legend or [], tips or []
         self.update()
 
@@ -74,15 +81,13 @@ class BarChart(QWidget):
             slot = self._slot(i, plot)
             width = min(26.0, slot.width() * 0.5)
             x = slot.center().x() - width / 2
-            top, bottom = sorted((y(value), y(0)))
-            color = theme.color('chart_b' if self.signed and value < 0 else 'chart_a')
-            if bottom - top >= 1:
-                p.setPen(Qt.NoPen)
-                p.setBrush(color)
-                p.drawRoundedRect(QRectF(x, top, width, bottom - top), 4, 4)
-                square = QRectF(x, bottom - min(4, bottom - top), width, min(4, bottom - top)) if value >= 0 else \
-                    QRectF(x, top, width, min(4, bottom - top))
-                p.fillRect(square, color)  # rounded only at the data end, square on the baseline
+            color = theme.color(self.colors[1] if self.signed and value < 0 else self.colors[0])
+            split = self.markers[i] if self.over and self.markers and value > self.markers[i] > 0 else None
+            if split is None:
+                self._bar(p, x, width, y(value), y(0), color)
+            else:  # up to the marker in the main colour, the rest in `over`, a 2px surface gap between them
+                p.fillRect(QRectF(x, y(split), width, y(0) - y(split)), color)
+                self._bar(p, x, width, y(value), y(split) - 2, theme.color(self.over))
             if self.markers:
                 p.setPen(QPen(theme.color('text'), 2))
                 p.drawLine(QPointF(x - 5, y(self.markers[i])), QPointF(x + width + 5, y(self.markers[i])))
@@ -105,6 +110,18 @@ class BarChart(QWidget):
                 p.drawLine(QPointF(x, 13), QPointF(x + 12, 13))
             x -= 14
         p.end()
+
+    @staticmethod
+    def _bar(p: QPainter, x: float, width: float, end: float, base: float, color: QColor):
+        """A bar from `base` to the data `end` (y coordinates): rounded at the data end, square on the base."""
+        top, bottom = sorted((end, base))
+        if bottom - top < 1:
+            return
+        p.setPen(Qt.NoPen)
+        p.setBrush(color)
+        p.drawRoundedRect(QRectF(x, top, width, bottom - top), 4, 4)
+        h = min(4, bottom - top)
+        p.fillRect(QRectF(x, bottom - h, width, h) if end < base else QRectF(x, top, width, h), color)
 
     def mouseMoveEvent(self, event):
         plot = self._plot()

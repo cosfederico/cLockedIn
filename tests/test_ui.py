@@ -401,3 +401,113 @@ def test_closing_a_tab_returns_to_the_previous_one(win):
     win.tabs.setCurrentWidget(archive)
     win.close_tab(win.tabs.currentIndex())
     assert win.tabs.currentWidget() is win.timesheet
+
+
+def test_home_and_timesheet_show_the_same_month(win):
+    """A month chosen in Home opens in the timesheet; moving in the timesheet moves Home; double-click opens it."""
+    win.home.select(('month', 2026, 3))
+    assert (win.model.year, win.model.month) == (2026, 3) and win.tabs.currentWidget() is win.home
+    assert win.current_date() == dt.date(2026, 3, 1)
+    win.shift(1)
+    assert win.home.place == ('month', 2026, 4)
+    win.home.select(('year', 2026))
+    win.shift(1)
+    assert win.home.place == ('year', 2026)  # a year page stays
+    item = next(win.home.tree.topLevelItem(2).child(i) for i in range(win.home.tree.topLevelItem(2).childCount())
+                if win.home.tree.topLevelItem(2).child(i).data(0, Qt.UserRole) == ('month', 2026, 2))
+    win.home.tree.itemDoubleClicked.emit(item, 0)
+    assert win.tabs.currentWidget() is win.timesheet and win.model.month == 2
+
+
+def test_ctrl_tab_cycles_tabs_in_their_order(win, qapp):
+    from PySide6.QtTest import QTest
+    win.open_archive()
+    win.show()
+    win.activateWindow()
+    win.show_home()
+    order = [win.tabs.widget(i) for i in range(win.tabs.count())]
+    win.tabs.tabBar().moveTab(2, 0)  # dragged to the front
+    order = [order[2]] + order[:2]
+    seen = []
+    for _ in range(3):
+        QTest.keyClick(win.tabs.currentWidget(), Qt.Key_Tab, Qt.ControlModifier)
+        seen.append(win.tabs.currentWidget())
+    assert seen == [win.timesheet, order[0], win.home]  # home -> timesheet -> archive (moved first) -> home
+    win.cycle_tab(-1)
+    assert win.tabs.currentWidget() is order[0]  # backwards wraps too
+
+
+def test_calendar_picker_and_autofill_month(win):
+    from PySide6.QtCore import QDate
+    from PySide6.QtWidgets import QCalendarWidget
+
+    def pick(day):
+        win.pick_date()
+        win._picker.findChild(QCalendarWidget).clicked.emit(QDate(day.year, day.month, day.day))
+    pick(dt.date(2026, 3, 5))
+    assert win.current_date() == dt.date(2026, 3, 5)
+    win.set_mode('week')
+    pick(dt.date(2026, 6, 24))
+    assert win.week.monday == dt.date(2026, 6, 22)
+    win.set_mode('table')
+    db.add_segment(win.conn, dt.date(2026, 6, 3), '10:00', '12:00', 'office', 'manual', now=TODAY)
+    win.autofill_month()
+    assert cell(win, 1, 1) == '09:00' and cell(win, 30, 4) == '18:00'  # future days too
+    assert cell(win, 3, 1) == '10:00' and not cell(win, 6, 1)  # a filled day and a Saturday stay as they are
+    win.autofill_month()
+    assert 'nothing to fill' in win.statusBar().currentMessage()
+
+
+def test_generate_a_whole_year(win, monkeypatch):
+    calls = []
+    monkeypatch.setattr(win, 'generate', lambda *a, **k: calls.append(a[:4]))
+    db.add_segment(win.conn, dt.date(2026, 5, 4), '09:00', '13:00', 'office', 'manual', now=TODAY)
+    win.generate_year(2026, only_changed=True)
+    assert ('contratto', 'employer', 2026, 5) in calls and ('dettaglio', 'employer', 2026, 6) in calls
+    assert not any(c[3] < 5 for c in calls)  # months before any data were never tracked
+    n = len(calls)
+    calls.clear()
+    win.generate_year(2026, only_changed=False)
+    assert len(calls) == n  # nothing made yet: the same sheets
+
+
+def test_extra_above_contract_is_red(qapp):
+    from PySide6.QtGui import QImage
+    from clockedin.ui import theme
+    from clockedin.ui.charts import BarChart
+    chart = BarChart()
+    chart.set_data(['Jan', 'Feb'], [600, 200], markers=[300, 300], over='chart_over')
+    chart.resize(300, 220)
+    img = QImage(300, 220, QImage.Format_ARGB32)
+    img.fill(0)
+    chart.render(img)
+    colors = {img.pixelColor(x, y).name() for x in range(300) for y in range(220)}
+    assert theme.color('chart_over').name() in colors and theme.color('chart_a').name() in colors
+
+
+def test_hours_report_as_pdf(win, monkeypatch, tmp_path):
+    import pypdfium2
+    from PySide6.QtWidgets import QFileDialog, QPushButton
+    db.add_segment(win.conn, dt.date(2026, 5, 4), '08:00', '20:00', 'office', 'manual', now=TODAY)
+    target = tmp_path / 'report.pdf'
+    monkeypatch.setattr(QFileDialog, 'getSaveFileName', lambda *a, **k: (str(target), ''))
+    win.home.select(('year', 2026))
+    next(b for b in win.home.content.findChildren(QPushButton) if b.text() == 'Export PDF…').click()
+    assert target.read_bytes().startswith(b'%PDF') and len(pypdfium2.PdfDocument(str(target))) >= 1
+    # (no text check: the offscreen platform has no fonts)
+
+
+def test_balance_is_red_above_and_blue_below(qapp):
+    from PySide6.QtGui import QImage
+    from clockedin.ui import theme
+    from clockedin.ui.home import HomePage
+    from types import SimpleNamespace as NS
+    months = [NS(month=1, row=NS(netto=300)), NS(month=2, row=NS(netto=-200))]
+    chart = HomePage._balance_chart(months)
+    chart.resize(300, 220)
+    img = QImage(300, 220, QImage.Format_ARGB32)
+    img.fill(0)
+    chart.render(img)
+    colors = {img.pixelColor(x, y).name() for x in range(300) for y in range(220)}
+    assert {theme.color('chart_over').name(), theme.color('chart_a').name()} <= colors
+    assert theme.color('chart_b').name() not in colors
