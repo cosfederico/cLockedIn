@@ -587,3 +587,25 @@ def test_controller_locates(controller):
     assert c.pending == 'left_office' and bg.open_segment(conn, DAY) is not None  # asks; changes nothing yet
     c.buttons[0]()  # "Yes, I clocked out": at the last time seen at the office
     assert seg_rows(conn) == [('09:02', '09:40', 'office', 'location')]
+
+
+def test_lunch_from_location(ctx):
+    conn, s, cal = ctx
+    locate_on(conn)
+    de.set_arrival(conn, DAY, '09:00', s, DAY)
+    bg.record_position(conn, at(9, 5), 50, schedule=s)
+    assert bg.location_due(conn, at(12, 40), s, at(12, 36), set()) is None
+    assert bg.location_due(conn, at(12, 41), s, at(12, 36), set()) == 'periodic'  # every 5 min around lunch
+    assert bg.record_position(conn, at(12, 55), 40, schedule=s) is None
+    assert bg.record_position(conn, at(13, 0), 900, schedule=s) == 'away'
+    assert bg.record_position(conn, at(13, 2), 900, schedule=s) == 'lunch'  # not "did you clock out?"
+    bg.start_lunch(conn, DAY, bg.last_near_time(conn, DAY), s)  # "Lunch break from 12:55"
+    assert seg_rows(conn) == [('09:00', '12:55', 'office', 'location')]
+    assert bg.location_due(conn, at(13, 10), s, at(13, 5), set()) == 'periodic'  # at lunch: back yet?
+    assert bg.record_position(conn, at(13, 10), 900, schedule=s) is None
+    assert bg.record_position(conn, at(13, 52), 30, schedule=s) == 'back'
+    bg.finish_lunch(conn, DAY, '13:52', s)
+    assert bg.location_due(conn, at(13, 53), s, at(13, 52), set()) == 'clock_in'  # the afternoon is checked too
+    assert bg.record_position(conn, at(13, 53), 30, schedule=s) == 'located'
+    assert bg.record_position(conn, at(17, 40), 900, schedule=s) == 'away'
+    assert bg.record_position(conn, at(17, 42), 900, schedule=s) == 'left'  # after lunch: leaving

@@ -300,26 +300,42 @@ def location_due(conn, now: dt.datetime, schedule: Schedule, last: dt.datetime |
     """Why to ask for the position now, or None.
     'clock_in': hours to locate (see to_locate) whose check has not failed yet (`failed`: their ids).
     'periodic': `recheck` time reached; or still clocked in and the last check was `location.every_min` ago
-    (DENSE_MIN in the half hour before the schedule end, `location.overtime_every_min` after it). On remote days
-    only with `location.remote_days`, or to retry a check that failed."""
+    (DENSE_MIN around the lunch break and in the half hour before the schedule end, `location.overtime_every_min`
+    after it); at lunch out of the office, every DENSE_MIN (back yet?). On remote days only with
+    `location.remote_days`, or to retry a check that failed."""
     from clockedin.location import offices
     if not get_setting(conn, 'location.enabled') or not offices(conn):
         return None
-    pending = to_locate(conn, now.date())
+    day = now.date()
+    pending = to_locate(conn, day)
     if any(r['id'] not in failed for r in pending):
         return 'clock_in'
-    seg = open_segment(conn, now.date())
-    if recheck is not None and now >= recheck and (seg is not None or pending):
+    seg = open_segment(conn, day)
+    lunch = seg is None and _out_to_lunch(conn, day, schedule)
+    if recheck is not None and now >= recheck and (seg is not None or pending or lunch):
         return 'periodic'
-    if seg is None or seg['activity'] not in ('office', 'remote') or not get_setting(conn, 'location.periodic'):
+    if not get_setting(conn, 'location.periodic') or not (lunch or seg and seg['activity'] in ('office', 'remote')):
         return None
-    if seg['activity'] == 'remote' and seg['place_source'] and not get_setting(conn, 'location.remote_days'):
+    if seg and seg['activity'] == 'remote' and seg['place_source'] and not get_setting(conn, 'location.remote_days'):
         return None
-    ref = schedule_intervals(schedule.standard(now.date()))
+    ref = schedule_intervals(schedule.standard(day))
     m = now.hour * 60 + now.minute
-    every = (get_setting(conn, 'location.every_min') if not ref or m < ref[-1][1] - 30 else
+    every = (DENSE_MIN if lunch or (seg['activity'] == 'office' and _lunch_time(conn, now, schedule)) else
+             get_setting(conn, 'location.every_min') if not ref or m < ref[-1][1] - 30 else
              DENSE_MIN if m < ref[-1][1] else get_setting(conn, 'location.overtime_every_min'))
     return 'periodic' if last is None or now - last >= dt.timedelta(minutes=max(1, every)) else None
+
+
+def _lunch_time(conn, now: dt.datetime, schedule: Schedule) -> bool:
+    """Around the schedule's lunch break (from 30 min before it to its end), no break recorded yet today."""
+    win = de.lunch_window(schedule, now.date())
+    return bool(win) and win[0] - 30 <= now.hour * 60 + now.minute <= win[1] \
+        and len(de.day_segments(conn, now.date(), schedule).main) == 1
+
+
+def _out_to_lunch(conn, day: dt.date, schedule: Schedule) -> bool:
+    """At a lunch break (started from the tray or a notification) after a morning at the office."""
+    return at_lunch(conn, day, schedule) and de.day_segments(conn, day, schedule).main[0]['activity'] == 'office'
 
 
 def forget_positions(conn, day: dt.date) -> None:
@@ -337,12 +353,16 @@ def _last_near(conn, day: dt.date) -> bool | None:
     return None if row is None else bool(row[0])
 
 
-def record_position(conn, now: dt.datetime, distance_m: float, accuracy_m: float = 0) -> str | None:
-    """A position, `accuracy_m` its uncertainty. Logged as distance and outcome only, never coordinates. Returns:
+def record_position(conn, now: dt.datetime, distance_m: float, accuracy_m: float = 0,
+                    schedule: Schedule | None = None) -> str | None:
+    """A position, `accuracy_m` its uncertainty; with `schedule`, lunch breaks are told apart from leaving. Logged as
+    distance and outcome only, never coordinates. Returns:
     'unsure': too imprecise to tell (see location.verdict): nothing changes, the caller checks again soon;
     'located': today's hours to locate become Office or Remote, marked as confirmed by location;
     'away': clocked in at the office, away for the first time: the caller checks again soon (one reading can be off);
     'left': away twice in a row (the caller asks whether you clocked out);
+    'lunch': the same around the lunch break, no break recorded yet (the caller offers to start one);
+    'back': at the office again during a lunch break (the caller offers to end it);
     'arrived': clocked in remotely and at an office now (with `location.remote_days`): Office from now on."""
     from clockedin.location import verdict
     near = verdict(distance_m, accuracy_m, get_setting(conn, 'location.radius_m'))
@@ -359,9 +379,11 @@ def record_position(conn, now: dt.datetime, distance_m: float, accuracy_m: float
         return 'located'
     seg = open_segment(conn, now.date())
     if seg is None:
-        return None
+        return 'back' if near and schedule and _out_to_lunch(conn, now.date(), schedule) else None
     if seg['activity'] == 'office' and not near:
-        return 'left' if before is False else 'away'
+        if before is not False:
+            return 'away'
+        return 'lunch' if schedule and _lunch_time(conn, now, schedule) else 'left'
     if seg['activity'] == 'remote' and near and get_setting(conn, 'location.remote_days'):
         _split(conn, seg, hhmm(now.hour * 60 + now.minute), 'office')
         return 'arrived'

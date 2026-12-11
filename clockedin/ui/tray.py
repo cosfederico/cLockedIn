@@ -287,7 +287,8 @@ class Controller(QObject):
         self.geo_last: dt.datetime | None = None  # last location check
         self.geo_failed: set = set()  # hours whose clock-in check failed: the periodic check retries them
         self.geo_errors: set = set()  # (day, error) already notified
-        self.left_asked = None  # the running interval already asked about ('left the office?')
+        self.left_asked = None  # the running interval already asked about ('left the office?', 'out for lunch?')
+        self.back_asked: dt.date | None = None  # 'back from lunch?' asked (once a day: one lunch break a day)
         self.geo_recheck: dt.datetime | None = None  # check again then (a first reading away, or an imprecise one)
         self.position_found.connect(self._position_done)
         self.manage_autostart = manage_autostart
@@ -738,7 +739,7 @@ class Controller(QObject):
         if near is None:
             return
         now = self.clock()
-        what = bg.record_position(self.conn, now, near[1], result.accuracy)
+        what = bg.record_position(self.conn, now, near[1], result.accuracy, self.ctx[0])
         if what in ('away', 'unsure'):
             self.geo_recheck = now + bg.RECHECK
         if what == 'unsure':
@@ -749,6 +750,10 @@ class Controller(QObject):
             self.win.model.reload()
         if what == 'left':
             self._left_office()
+        if what == 'lunch':
+            self._out_for_lunch()
+        if what == 'back':
+            self._back_from_lunch(now)
 
     def _location_error(self, message: str):
         """A warning notification, once a day for each kind of error (the status bar shows every one)."""
@@ -778,6 +783,32 @@ class Controller(QObject):
                   lambda: self.quick_entry('departure'),
                   buttons=[(self.tr('Yes, I clocked out'), lambda: self.punch('departure', seen)),
                            (self.tr('No, still working'), self._still_working)])
+
+    def _out_for_lunch(self):
+        """Away from the office around lunch, no break recorded: offer one from the last time seen there."""
+        day = self.clock().date()
+        seg = bg.open_segment(self.conn, day)
+        if seg is None or seg['id'] == self.left_asked or not self._notifying():
+            return
+        self.left_asked = seg['id']
+        seen = bg.last_near_time(self.conn, day) or self._now()[1]
+        t = formats(self.conn).t(seen)
+        self.show('lunch_out', self.tr('Out for lunch? Start the break at {time}.').format(time=t),
+                  lambda: self.toggle_lunch(seen),
+                  buttons=[(self.tr('Lunch break from {time}').format(time=t), lambda: self.toggle_lunch(seen)),
+                           (self.tr('Yes, I clocked out'), lambda: self.punch('departure', seen)),
+                           (self.tr('No, still working'), self._still_working)])
+
+    def _back_from_lunch(self, now: dt.datetime):
+        """At the office again during the break: offer to end it now (asked once a day)."""
+        if self.back_asked == now.date() or not self._notifying():
+            return
+        self.back_asked = now.date()
+        at = hhmm(now.hour * 60 + now.minute)
+        t = formats(self.conn).t(at)
+        self.show('back', self.tr('Welcome back! End the lunch break at {time}?').format(time=t),
+                  lambda: self.toggle_lunch(at),
+                  buttons=[(self.tr('End the break at {time}').format(time=t), lambda: self.toggle_lunch(at))])
 
     def _still_working(self):
         at = bg.still_working(self.conn, self.clock(), self.ctx[0])
