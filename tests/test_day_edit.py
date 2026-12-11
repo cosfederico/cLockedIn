@@ -36,7 +36,7 @@ def test_arrival_then_departure_assumes_lunch(ctx):
 
 def test_departure_before_lunch_and_errors(ctx):
     conn, s, _ = ctx
-    with pytest.raises(de.EditError, match='arrival first'):
+    with pytest.raises(de.EditError, match='clock in first'):
         de.set_departure(conn, D, '18:00', s, NOW)
     de.set_arrival(conn, D, '09:00', s, NOW)
     with pytest.raises(de.EditError, match='after the start'):

@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from clockedin import day_edit as de
 from clockedin.db import get_setting, origin, set_setting, transaction
 from clockedin.docs.build_docx import hhmm, schedule_intervals
+from clockedin.model import to_min
 from clockedin.rules import Calendar, Schedule, default_kind
 
 
@@ -32,13 +33,26 @@ def last_event_time(conn, kind: str, day: dt.date) -> str | None:
     return row[0][11:16] if row and row[0] else None
 
 
+ACTIVE = ('launch', 'active')  # event kinds that mean "the computer is in use": app start, unlock, wake
+
+
+def first_active_time(conn, day: dt.date, after: str | None = None) -> str | None:
+    """'HH:MM' the computer was first in use that day (app start, sign-in, unlock, wake), or first after `after`."""
+    row = conn.execute(f"SELECT min(ts) FROM event_log WHERE kind IN {ACTIVE} AND ts LIKE ? AND substr(ts, 12, 5) > ?",
+                       (f'{day.isoformat()}%', after or '')).fetchone()
+    return row[0][11:16] if row and row[0] else None
+
+
 @dataclass
 class DayStatus:
     workday: bool
     has_arrival: bool
-    open: bool  # arrival recorded, departure not yet
+    open: bool  # clocked in, not out yet
     start: int | None  # expected schedule start / end, minutes
     end: int | None
+    departure: int | None = None  # clocked out at (minutes), when the day is closed
+    lunch_from: int | None = None  # lunch break started from the tray, still running
+    lunch_len: int = 60  # the schedule's lunch break
 
 
 def day_status(conn, day: dt.date, schedule: Schedule, calendar: Calendar) -> DayStatus:
@@ -46,36 +60,61 @@ def day_status(conn, day: dt.date, schedule: Schedule, calendar: Calendar) -> Da
     kind = row['kind'] if row else default_kind(day, schedule, calendar)
     main = de.day_segments(conn, day, schedule).main
     ref = schedule_intervals(schedule.standard(day))
-    return DayStatus(kind == 'workday' and bool(ref), bool(main), any(r['end'] is None for r in main),
-                     ref[0][0] if ref else None, ref[-1][1] if ref else None)
+    open_ = any(r['end'] is None for r in main)
+    lunch = de.lunch_window(schedule, day)
+    lunch_from = to_min(main[0]['end']) if at_lunch(conn, day, schedule) else None
+    closed = main and not open_ and lunch_from is None
+    return DayStatus(kind == 'workday' and bool(ref), bool(main), open_, ref[0][0] if ref else None,
+                     ref[-1][1] if ref else None, to_min(main[-1]['end']) if closed else None, lunch_from,
+                     lunch[1] - lunch[0] if lunch else 60)
 
 
 class Reminders:
     """Which reminder is due at `now` (plan §8.2-8.3). Each slot fires once; started late, only the last one."""
 
-    def __init__(self, arrival=True, arrival_every=10, departure=True, evening_lead=10, evening_repeat=15):
+    def __init__(self, arrival=True, arrival_every=10, departure=True, evening_lead=10, evening_repeat=15,
+                 lunch=True, extra=True, overtime=10):
         self.arrival, self.arrival_every = arrival, max(1, arrival_every)
         self.departure, self.evening_lead, self.evening_repeat = departure, evening_lead, max(1, evening_repeat)
+        self.lunch, self.extra, self.overtime = lunch, extra, overtime
         self.fired: set = set()
         self.not_today: dt.date | None = None  # the user chose "not today": no more reminders that day
 
     @classmethod
     def from_settings(cls, conn) -> 'Reminders':
         return cls(*(get_setting(conn, f'reminders.{k}') for k in (
-            'arrival', 'arrival_every_min', 'departure', 'evening_lead_min', 'evening_repeat_min')))
+            'arrival', 'arrival_every_min', 'departure', 'evening_lead_min', 'evening_repeat_min', 'lunch', 'extra',
+            'overtime_min')))
 
     def due(self, now: dt.datetime, st: DayStatus) -> str | None:
-        """'arrival', 'departure' or None. Departure reminders don't wait for the arrival (their window asks
-        for both); from then on they replace the arrival ones."""
+        """'arrival', 'departure', 'lunch' or None. Departure reminders don't wait for the clock-in (their window
+        asks for both); from then on they replace the arrival ones. 'lunch': still at lunch past its length."""
         if not st.workday or st.start is None or self.not_today == now.date():
             return None
         m, day = now.hour * 60 + now.minute, now.date()
+        over = None if st.lunch_from is None else st.lunch_from + st.lunch_len + self.overtime
+        if self.lunch and over is not None and m >= over:
+            return self._fire('lunch', day, (m - over) // self.evening_repeat)
         first = st.end - self.evening_lead
         if self.departure and (st.open or not st.has_arrival) and m >= first:
             slot = 0 if m < st.end else 1 + (m - st.end) // self.evening_repeat
             return self._fire('departure', day, slot)
         if self.arrival and not st.has_arrival and m >= st.start:
             return self._fire('arrival', day, (m - st.start) // self.arrival_every)
+        return None
+
+    def on_active(self, now: dt.datetime, st: DayStatus) -> str | None:
+        """The computer was just started, unlocked or woken up: 'arrival' (not clocked in yet, from an hour before
+        the schedule), 'back' (at lunch) or 'extra' (clocked out more than the overtime threshold ago). Once a day."""
+        if not st.workday or st.start is None or self.not_today == now.date():
+            return None
+        m, day = now.hour * 60 + now.minute, now.date()
+        if self.arrival and not st.has_arrival and st.start - 60 <= m < st.end:
+            return self._fire('arrival', day, 'active')
+        if self.lunch and st.lunch_from is not None and m > st.lunch_from:
+            return self._fire('back', day, 'active')
+        if self.extra and st.departure is not None and m >= st.departure + self.overtime:
+            return self._fire('extra', day, 'active')
         return None
 
     def _fire(self, kind, day, slot):
@@ -94,7 +133,7 @@ def at_lunch(conn, day: dt.date, schedule: Schedule) -> bool:
 def start_lunch(conn, day: dt.date, at: str, schedule: Schedule) -> None:
     main = de.day_segments(conn, day, schedule).main
     if len(main) != 1 or main[0]['end'] is not None:
-        raise de.EditError('a lunch break starts after the arrival, before any other break or the departure')
+        raise de.EditError('a lunch break starts after clocking in, before any other break or clocking out')
     de.set_cell(conn, day, 'm_out', at, schedule, day)
     set_setting(conn, 'tray.lunch_date', day.isoformat())
 
@@ -104,6 +143,34 @@ def finish_lunch(conn, day: dt.date, at: str, schedule: Schedule) -> None:
         raise de.EditError('no lunch break in progress')
     de.set_cell(conn, day, 'a_in', at, schedule, day)
     set_setting(conn, 'tray.lunch_date', None)
+
+
+def last_workday_of_month(conn, day: dt.date, schedule: Schedule, calendar: Calendar) -> bool:
+    if not day_status(conn, day, schedule, calendar).workday:
+        return False
+    d = day + dt.timedelta(days=1)
+    while d.month == day.month:
+        if day_status(conn, d, schedule, calendar).workday:
+            return False
+        d += dt.timedelta(days=1)
+    return True
+
+
+def unsent_month(conn, day: dt.date) -> tuple[int, int] | None:
+    """Last month, if it was tracked here and none of its timesheets is marked as sent."""
+    from clockedin.archive import index
+    y, m = (day.year - 1, 12) if day.month == 1 else (day.year, day.month - 1)
+    first = get_setting(conn, 'app.first_run')
+    if not first or dt.date.fromisoformat(first) >= day.replace(day=1):
+        return None
+    return None if any(d['status'] == 'inviato' for d in index.current_documents(conn, y, m)) else (y, m)
+
+
+def changed_after_sending(conn) -> list:
+    """Timesheets marked as sent whose month changed since they were made."""
+    from clockedin.archive import index
+    return [d for d in conn.execute("SELECT * FROM document WHERE status = 'inviato' AND month IS NOT NULL "
+                                    'ORDER BY year, month') if index.is_stale(conn, d)]
 
 
 def missing_entries(conn, schedule: Schedule, calendar: Calendar, today: dt.date) -> list[tuple[dt.date, str]]:

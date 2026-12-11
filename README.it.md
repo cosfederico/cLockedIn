@@ -86,7 +86,7 @@ Ogni documento esce in Word e in PDF, e ogni versione viene conservata.
 | --- | --- |
 | Orari ricopiati a mano in una tabella Word ogni mese | Orari registrati una volta; i fogli si generano da lì |
 | Una riga TOT che non torna | Totali calcolati dagli intervalli, sempre coerenti |
-| Straordinari ricordati a fine mese | Promemoria all'arrivo e all'uscita, e proposte da chiamate, Google Timeline e chat |
+| Straordinari ricordati a fine mese | Promemoria per timbrare entrata e uscita, un avviso se lavori dopo l'uscita, e proposte da chiamate, Google Timeline e chat |
 | Foglio contratto e foglio reale allineati a mano | Entrambi fatti dagli stessi dati |
 | "Quale versione avevo mandato?" | Ogni versione archiviata, segnata come definitiva o inviata, e ripristinabile |
 | Un documento superato senza che nessuno se ne accorga | Documenti non aggiornati segnalati appena i dati cambiano |
@@ -161,8 +161,8 @@ Ogni documento esce in Word e in PDF, e ogni versione viene conservata.
 
 ### E inoltre
 
-- **Promemoria e autocompilazione in background.** Parte con Windows nell'area di notifica, ti ricorda di segnare
-  arrivo e uscita e può compilare la giornata da quando il computer era acceso. Con il tasto destro sull'icona segni
+- **Promemoria e autocompilazione in background.** Parte con Windows nell'area di notifica, ti ricorda di timbrare
+  entrata e uscita e può compilare la giornata da quando il computer era acceso. Con il tasto destro sull'icona segni
   entrata, uscita e pausa pranzo all'ora attuale.
 - **Importa quello che hai già.** Vecchi fogli ore da Word o Excel (qualsiasi impaginazione, con una mappatura delle
   colonne che confermi tu), registro chiamate Android ed esportazioni di Google Timeline. Il tempo importato resta
@@ -283,7 +283,7 @@ Word funziona anche senza, e l'anteprima dei file Word mostra una versione sempl
 <details>
 <summary><strong>Ho chiuso la finestra ma l'app è ancora aperta</strong></summary>
 
-È voluto: cLockedIn resta nell'area di notifica per ricordarti arrivo e uscita. Per uscire usa *Esci* dall'icona
+È voluto: cLockedIn resta nell'area di notifica per ricordarti di timbrare entrata e uscita. Per uscire usa *Esci* dall'icona
 nell'area di notifica o <kbd>Ctrl</kbd>+<kbd>Q</kbd>. *Impostazioni → In background* controlla l'avvio con Windows,
 *Impostazioni → Notifiche* i promemoria.
 </details>

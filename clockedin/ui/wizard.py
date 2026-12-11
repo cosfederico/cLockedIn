@@ -85,9 +85,9 @@ class FirstRunWizard(QWizard):
         self.checks = {}
         for key, label, tip in (
                 ('autostart', 'Start with Windows', 'Starts in the tray when you sign in'),
-                ('reminders.enabled', 'Enable notifications', 'Reminders to record arrival and departure'),
+                ('reminders.enabled', 'Enable notifications', 'Reminders to clock in and out'),
                 ('autofill.enabled', 'Autofill times',
-                 'Arrival = first start of the day, departure = when you quit; marked for you to check')):
+                 'Clock-in = first start of the day, clock-out = when you quit; marked for you to check')):
             box = Switch(self.tr(label))
             box.setToolTip(self.tr(tip))
             box.setChecked(bool(get_setting(conn, key)))

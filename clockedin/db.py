@@ -198,6 +198,14 @@ DEFAULT_SETTINGS = {
     'reminders.evening_repeat_min': 15,  # ... then at the end and every 15 min until set
     'reminders.missing': True,  # past days with missing times, every ...
     'reminders.missing_every_min': 30,
+    'reminders.lunch': True,  # lunch break from the tray: still at lunch / welcome back
+    'reminders.extra': True,  # computer in use again after clocking out: add extra hours
+    'reminders.overtime_min': 10,  # threshold for both: past the lunch length / since clocking out
+    'reminders.month_end': True,  # last working day of the month, after clocking out: generate the timesheets
+    'reminders.unsent': True,  # last month's timesheets not marked as sent, until day ...
+    'reminders.unsent_until_day': 5,
+    'reminders.changed_sent': True,  # a sent timesheet no longer matches its month
+    'reminders.changed_sent_seen': [],  # documents already reported
     'reminders.missing_at_start': True,  # list them in a window at start
     'reminders.missing_include_empty': False,  # also the days the user chose to leave empty
     'reminders.departure_on_quit': True,  # ask for today's departure on Quit if it is missing

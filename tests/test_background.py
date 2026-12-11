@@ -252,6 +252,92 @@ def test_controller_tray_menu(controller, monkeypatch):
     assert main() == [('09:20', '12:45'), ('13:30', '18:05')] and len(shown) == 5
 
 
+def test_lunch_and_active_reminders():
+    r = bg.Reminders()
+    lunch = status(has_arrival=True, lunch_from=12 * 60 + 30, lunch_len=60)
+    assert [t for t, _ in fired(r, lunch, 13 * 60, 14 * 60)] == [13 * 60 + 40, 13 * 60 + 55]  # 60 + 10 min, then 15
+    assert bg.Reminders(overtime=0).due(at(13, 30), lunch) == 'lunch'
+    assert bg.Reminders(lunch=False).due(at(14), lunch) is None
+    r = bg.Reminders()
+    assert r.on_active(at(7, 30), status()) is None  # too early for work
+    assert r.on_active(at(8, 15), status()) == 'arrival'
+    assert r.on_active(at(8, 20), status()) is None  # once a day
+    assert bg.Reminders().on_active(at(13, 10), lunch) == 'back'
+    closed = status(has_arrival=True, departure=18 * 60)
+    assert bg.Reminders().on_active(at(18, 5), closed) is None  # just left
+    assert bg.Reminders().on_active(at(18, 10), closed) == 'extra'
+    assert bg.Reminders(extra=False).on_active(at(21), closed) is None
+    assert bg.Reminders().on_active(at(21), status(workday=False, has_arrival=True, departure=1080)) is None
+
+
+def test_day_status_and_first_activity(ctx):
+    conn, s, cal = ctx
+    bg.log(conn, 'active', {'how': 'unlock'}, at=at(8, 52))
+    bg.log(conn, 'launch', at=at(8, 55))
+    bg.log(conn, 'active', {'how': 'unlock'}, at=at(13, 32))
+    assert bg.first_active_time(conn, DAY) == '08:52'
+    assert bg.first_active_time(conn, DAY, after='12:45') == '13:32'
+    de.set_arrival(conn, DAY, '09:00', s, DAY)
+    bg.start_lunch(conn, DAY, '12:45', s)
+    st = bg.day_status(conn, DAY, s, cal)
+    assert (st.lunch_from, st.lunch_len, st.departure) == (765, 60, None)
+    bg.finish_lunch(conn, DAY, '13:32', s)
+    de.set_departure(conn, DAY, '18:10', s, DAY)
+    st = bg.day_status(conn, DAY, s, cal)
+    assert (st.lunch_from, st.departure, st.open) == (None, 1090, False)
+
+
+def test_month_end_and_sending(ctx, tmp_path):
+    from clockedin.archive import store
+    conn, s, cal = ctx
+    db.set_setting(conn, 'archive.root', str(tmp_path))
+    assert bg.last_workday_of_month(conn, dt.date(2026, 6, 30), s, cal)  # Tuesday
+    assert not bg.last_workday_of_month(conn, dt.date(2026, 6, 29), s, cal)
+    assert bg.last_workday_of_month(conn, dt.date(2026, 7, 31), s, cal)  # Friday
+    assert not bg.last_workday_of_month(conn, dt.date(2026, 5, 31), s, cal)  # Sunday
+    de.set_absence(conn, dt.date(2026, 6, 30), dt.date(2026, 6, 30), 'ferie', s, cal)
+    assert bg.last_workday_of_month(conn, dt.date(2026, 6, 29), s, cal)  # the 30th is a day off
+    july = dt.date(2026, 7, 2)
+    assert bg.unsent_month(conn, july) == (2026, 6)
+    assert bg.unsent_month(conn, dt.date(2026, 6, 2)) is None  # May was before the first launch
+    de.add_extra(conn, dt.date(2026, 6, 10), '09:00', '18:00', 'office', '', False, july)
+    store.export(conn, 'reale', 2026, 6, now=july)
+    doc = conn.execute("SELECT id FROM document WHERE month = 6").fetchone()['id']
+    assert bg.unsent_month(conn, july) == (2026, 6)  # made, not sent
+    store.set_status(conn, doc, 'inviato')
+    assert bg.unsent_month(conn, july) is None
+    assert bg.changed_after_sending(conn) == []
+    de.add_extra(conn, dt.date(2026, 6, 11), '09:00', '18:00', 'office', '', False, july)
+    assert [d['id'] for d in bg.changed_after_sending(conn)] == [doc]
+
+
+def test_controller_working_again(controller, monkeypatch):
+    c, conn, clock, entries, quits = controller
+    shown = []
+    monkeypatch.setattr(c.tray, 'showMessage', lambda *a: shown.append(a[1]))
+    monkeypatch.setattr(c.tray, 'isVisible', lambda: True)
+    extra = []
+    monkeypatch.setattr(c.win, 'add_extra', lambda start=None: extra.append(start))
+    clock['now'] = at(18, 0)
+    c.punch('departure')
+    clock['now'] = at(20, 30)
+    c.on_active('unlock')
+    assert c.pending == 'extra' and 'Working again?' in shown[-1]
+    c._message_clicked()
+    assert extra == ['20:30']
+    assert bg.first_active_time(conn, DAY, after='18:00') == '20:30'
+
+
+def test_quick_entry_absent(ctx):
+    from PySide6.QtWidgets import QApplication
+    import clockedin.ui.tray as tray
+    QApplication.instance() or QApplication([])
+    conn, s, cal = ctx
+    d = tray.QuickEntryDialog(conn, DAY, 'arrival', '09:00')
+    d.absent('malattia')
+    assert d.choice == 'absent' and not bg.day_status(conn, DAY, s, cal).workday
+
+
 def test_lunch_icon():
     from PySide6.QtWidgets import QApplication
     from clockedin.ui.tray import lunch_icon

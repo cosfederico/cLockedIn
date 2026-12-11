@@ -86,7 +86,7 @@ Every document comes out as Word and PDF, and every version is kept.
 | --- | --- |
 | Times typed by hand into a Word table every month | Times recorded once; the sheets are generated from them |
 | A TOT row that doesn't add up | Totals computed from the intervals, always consistent |
-| Extra hours remembered at the end of the month | Reminders at arrival and departure, and proposals from calls, Google Timeline and chats |
+| Extra hours remembered at the end of the month | Clock-in and clock-out reminders, a nudge when you work after clocking out, and proposals from calls, Google Timeline and chats |
 | Contract and Real sheets kept in step by hand | Both made from the same data |
 | "Which version did I send?" | Every version archived, marked final or sent, and restorable |
 | A document that went stale without anyone noticing | Out-of-date documents flagged as soon as the data changes |
@@ -160,8 +160,8 @@ Every document comes out as Word and PDF, and every version is kept.
 
 ### And also
 
-- **Reminders and autofill in the background.** Starts with Windows in the tray, reminds you to set your arrival
-  and departure, and can fill the day from when the computer was on. Right-click the tray icon to clock in, out
+- **Reminders and autofill in the background.** Starts with Windows in the tray, reminds you to clock in
+  and out, and can fill the day from when the computer was on. Right-click the tray icon to clock in, out
   and to lunch at the current time.
 - **Import what you already have.** Old timesheets from Word or Excel (any layout, with a column mapping you
   confirm), Android call logs and Google Timeline exports. Imported time is a **proposal** until you accept it.
@@ -272,7 +272,7 @@ works without it, and previews of Word files fall back to a simplified view of t
 <details>
 <summary><strong>I closed the window but the app is still running</strong></summary>
 
-That is on purpose: cLockedIn stays in the tray to remind you about arrival and departure. Use *Quit* from the tray
+That is on purpose: cLockedIn stays in the tray to remind you to clock in and out. Use *Quit* from the tray
 icon or <kbd>Ctrl</kbd>+<kbd>Q</kbd> to exit. *Settings → Background* controls start with Windows; *Settings → Notifications* the reminders.
 </details>
 

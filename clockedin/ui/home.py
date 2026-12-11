@@ -394,8 +394,8 @@ class HomePage(QWidget):
     # the report's pieces, shared by the page and its PDF
     def _insights(self, ins) -> list[tuple[str, str]]:
         fm = formats(self.conn)
-        return [(fm.t(ins.arrival % (24 * 60)) if ins.arrival is not None else '–', tr('Usual arrival')),
-                (fm.t(ins.departure % (24 * 60)) if ins.departure is not None else '–', tr('Usual departure')),
+        return [(fm.t(ins.arrival % (24 * 60)) if ins.arrival is not None else '–', tr('Usual clock-in')),
+                (fm.t(ins.departure % (24 * 60)) if ins.departure is not None else '–', tr('Usual clock-out')),
                 (str(ins.worked_days), tr('Days worked')),
                 (fmt_hours(ins.longest_day[1]) if ins.longest_day else '–',
                  tr('Longest day') + (f' ({fm.d_short(ins.longest_day[0])})' if ins.longest_day else '')),

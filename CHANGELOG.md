@@ -5,8 +5,20 @@ is on [GitHub](https://github.com/cosfederico/cLockedIn/releases) with its Windo
 
 ## Unreleased
 
+- Arrival and departure are now *clock in* and *clock out* across the app.
+- Clocking in follows the computer: the first sign-in, unlock or wake of the day is the suggested clock-in time
+  (not only the first start of the app), and the reminder comes right then: "Good morning! Clock in at 08:57?".
+- Using the computer again after clocking out (past the overtime threshold) asks whether you are working again
+  and opens *Add extra hours* from that time.
+- Lunch break from the tray: "Welcome back!" when you are back at the computer, and a reminder if it runs longer
+  than the schedule's lunch plus the overtime threshold (10 minutes, in *Settings → Notifications*).
+- The clock-in window has *Absent* (holiday, sick, leave): today becomes an absence and the reminders stop.
+- Month end: on the last working day, after clocking out, a reminder to generate the timesheets; from the 1st,
+  until a day you choose (the 5th), one a day while last month's timesheets are not marked as sent; and a notice
+  when a sent timesheet no longer matches its month.
+- Long settings pages scroll.
 - Settings use on/off switches and short labels; the details are in their tooltips.
-- Record times from the tray icon (right click): *Set arrival time* and *Set departure time* use the current time
+- Record times from the tray icon (right click): *Clock in* and *Clock out* use the current time
   (one already set is replaced only if you confirm), *Start lunch break* / *Finish lunch break* close the morning
   and open the afternoon. Each one confirms with a notification, or tells you what went wrong. While you are at
   lunch the icon shows a cup.
