@@ -112,3 +112,30 @@ def test_map_picker(qapp):
     d.map.mouseReleaseEvent(Click(280, 190))  # a click (no drag) on the centre: the pin goes there
     lat, lon = d.value()
     assert abs(lat - 45.4641) < 1e-4 and abs(lon - 9.1919) < 1e-4
+
+
+def test_position_fetch_runs_in_background_and_cancels(qapp):
+    import threading
+    from clockedin.location import Fix, LocationUnavailable
+    from clockedin.ui.widgets import LocationCheck
+    release = threading.Event()
+
+    def slow(timeout_s, cancel):  # Windows answering slowly: returns early when cancelled, like the real one
+        while not release.is_set():
+            if cancel.wait(0.01):
+                raise LocationUnavailable('cancelled')
+        return Fix(45.001, 9.0, 20)
+    c = LocationCheck(lambda: [{'name': 'HQ', 'lat': 45.0, 'lon': 9.0}], lambda: 500)
+    c.test.position = slow
+    c.test.button.click()  # returns at once: the window stays responsive
+    assert c.test.busy() and c.test.button.text() == 'Cancel' and 'Asking' in c.result.text()
+    c.test.button.click()  # Cancel
+    assert not c.test.busy() and c.result.text() == 'Cancelled.'
+    release.set()
+    for _ in range(20):
+        settle(qapp)
+    assert c.result.text() == 'Cancelled.'  # the cancelled answer is dropped
+    c.test.button.click()
+    while c.test.busy():
+        qapp.processEvents()
+    assert 'HQ' in c.result.text() and 'Office' in c.result.text()

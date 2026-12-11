@@ -455,6 +455,78 @@ class CountryBox(QComboBox):
         return self.currentData()
 
 
+class PositionFetch(QWidget):
+    """A button that asks Windows for the position in a worker thread: meanwhile a busy bar shows and the button
+    becomes Cancel, which gives up at once (the wait ends within 0.1 s, the answer is dropped). Emits `found(Fix)` or
+    `failed(message)`."""
+    found = Signal(object)
+    failed = Signal(str)
+    _done = Signal(object, object)  # (run, Fix or LocationUnavailable), from the worker thread
+
+    def __init__(self, text: str, parent=None):
+        super().__init__(parent)
+        from PySide6.QtWidgets import QProgressBar
+        from clockedin import location
+        self.position = location.current_position  # replaced in tests
+        self.text, self.cancel = text, None
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        self.button = QPushButton(text)
+        self.button.clicked.connect(lambda: self.stop() if self.busy() else self.start())
+        self.bar = QProgressBar()
+        self.bar.setRange(0, 0)  # busy, no percentage
+        self.bar.setTextVisible(False)
+        self.bar.setFixedWidth(80)
+        self.bar.hide()
+        lay.addWidget(self.button)
+        lay.addWidget(self.bar)
+        self._done.connect(self._finish)
+        self.destroyed.connect(lambda: self.cancel and self.cancel.set())
+
+    def busy(self) -> bool:
+        return self.cancel is not None
+
+    def start(self):
+        import threading
+        from clockedin import location
+        cancel = self.cancel = threading.Event()
+        self.button.setText(self.tr('Cancel'))
+        self.bar.show()
+
+        def work():
+            try:
+                result = self.position(timeout_s=15, cancel=cancel)
+            except location.LocationUnavailable as e:
+                result = e
+            if not cancel.is_set():
+                try:
+                    self._done.emit(cancel, result)
+                except RuntimeError:  # the window closed meanwhile
+                    pass
+        threading.Thread(target=work, daemon=True).start()
+
+    def stop(self):
+        if self.cancel:
+            self.cancel.set()
+        self._idle()
+
+    def _idle(self):
+        self.cancel = None
+        self.button.setText(self.text)
+        self.bar.hide()
+
+    def _finish(self, run, result):
+        from clockedin import location
+        from clockedin.ui.translator import tr_error
+        if run is not self.cancel:  # cancelled, or an older run
+            return
+        self._idle()
+        if isinstance(result, location.LocationUnavailable):
+            self.failed.emit(tr_error(result))
+        else:
+            self.found.emit(result)
+
+
 class PositionField(QWidget):
     """Latitude and longitude as two number fields (degrees), each empty until set; plus a map to pick it (or find
     the address) and 'Use current position'."""
@@ -476,9 +548,10 @@ class PositionField(QWidget):
         on_map = QPushButton(self.tr('Map…'))
         on_map.setToolTip(self.tr('Find the address or click the place on a map (OpenStreetMap)'))
         on_map.clicked.connect(self._map)
-        self.here = QPushButton(self.tr('Use current position'))
+        self.here = PositionFetch(self.tr('Use current position'))
         self.here.setToolTip(self.tr('Ask Windows for your position now (you must be at the office)'))
-        self.here.clicked.connect(self._here)
+        self.here.found.connect(self._here)
+        self.here.failed.connect(lambda message: self._tell(message, warn=True))
         clear = QToolButton()
         clear.setText(self.tr('Clear'))
         clear.clicked.connect(lambda: self.set_value(None, None))
@@ -504,24 +577,15 @@ class PositionField(QWidget):
         if d.exec() and d.value():
             self.set_value(*d.value())
 
-    def _here(self):
-        from PySide6.QtGui import QGuiApplication
-        from PySide6.QtWidgets import QMessageBox
-        from clockedin import location
-        from clockedin.ui.translator import tr_error
-        QGuiApplication.setOverrideCursor(Qt.WaitCursor)
-        try:
-            fix = location.current_position(timeout_s=15)
-        except location.LocationUnavailable as e:
-            QMessageBox.warning(self, self.tr('Office position'), tr_error(e))
-            return
-        finally:
-            QGuiApplication.restoreOverrideCursor()
+    def _here(self, fix):
         self.set_value(fix.lat, fix.lon)
         if fix.accuracy > 100:
-            QMessageBox.information(self, self.tr('Office position'), self.tr(
-                'Windows knows this position only to within {metres} m: check it with Map….').format(
+            self._tell(self.tr('Windows knows this position only to within {metres} m: check it with Map….').format(
                 metres=round(fix.accuracy)))
+
+    def _tell(self, text: str, warn: bool = False):
+        from PySide6.QtWidgets import QMessageBox
+        (QMessageBox.warning if warn else QMessageBox.information)(self, self.tr('Office position'), text)
 
 
 class LocationCheck(QWidget):
@@ -535,11 +599,14 @@ class LocationCheck(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         row = QHBoxLayout()
-        test = QPushButton(self.tr('Test location'))
-        test.clicked.connect(self.run)
+        self.test = PositionFetch(self.tr('Test location'))
+        self.test.button.clicked.connect(lambda: self.result.setText(  # runs after the button's own start / stop
+            self.tr('Asking Windows for your position…') if self.test.busy() else self.tr('Cancelled.')))
+        self.test.found.connect(self._show)
+        self.test.failed.connect(lambda message: self.result.setText(self.tr('Not working: ') + message))
         self.result = QLabel()
         self.result.setWordWrap(True)
-        row.addWidget(test, 0, Qt.AlignTop)
+        row.addWidget(self.test, 0, Qt.AlignTop)
         row.addWidget(self.result, 1)
         lay.addLayout(row)
         guide = QLabel(self.tr('No access? In Windows Settings → Privacy & security → Location, turn on Location '
@@ -551,29 +618,21 @@ class LocationCheck(QWidget):
         windows.clicked.connect(lambda: QDesktopServices.openUrl(QUrl('ms-settings:privacy-location')))
         lay.addWidget(windows, 0, Qt.AlignLeft)
 
-    def run(self) -> bool:
-        """Ask Windows for the position now (up to 15 s) and say what it would mean. True if it worked."""
-        from PySide6.QtGui import QGuiApplication
-        from PySide6.QtWidgets import QApplication
+    def run(self):
+        """Ask Windows for the position now, in the background (up to 15 s, Cancel stops it); the result shows here."""
+        if not self.test.busy():
+            self.test.start()
+            self.result.setText(self.tr('Asking Windows for your position…'))
+
+    def _show(self, fix):
+        """Say what the position would mean."""
         from clockedin import location
-        from clockedin.ui.translator import tr_error
-        self.result.setText(self.tr('Asking Windows for your position…'))
-        QApplication.processEvents()
-        QGuiApplication.setOverrideCursor(Qt.WaitCursor)
         try:
-            fix = location.current_position(timeout_s=15)
             near = location.nearest(fix.lat, fix.lon, self.offices())
-        except location.LocationUnavailable as e:
-            self.result.setText(self.tr('Not working: ') + tr_error(e))
-            return False
         except ValueError as e:
-            self.result.setText(str(e))
-            return True
-        finally:
-            QGuiApplication.restoreOverrideCursor()
+            return self.result.setText(str(e))
         if near is None:
-            self.result.setText(self.tr('Location works. Add an office to compare your position with.'))
-            return True
+            return self.result.setText(self.tr('Location works. Add an office to compare your position with.'))
         name, metres = near
         distance = f'{metres:.0f} m' if metres < 1000 else f'{metres / 1000:.1f} km'
         verdict = location.verdict(metres, fix.accuracy, self.radius())
@@ -583,4 +642,3 @@ class LocationCheck(QWidget):
             place=self.tr('Office') if verdict else self.tr('Remote')) if verdict is not None else
             self.tr('Location works, but it is too imprecise here (± {accuracy} m) to tell Office from Remote: the app '
                     'will try again later.').format(accuracy=round(fix.accuracy)))
-        return True
