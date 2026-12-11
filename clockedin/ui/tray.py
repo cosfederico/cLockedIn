@@ -60,6 +60,26 @@ def app_icon() -> QIcon:
     return icon
 
 
+def lunch_icon() -> QIcon:
+    """The app icon with an orange cup badge in the corner: at lunch."""
+    from clockedin.ui import theme
+    cup = theme.icon('cup', '#FFFFFF')
+    icon = QIcon()
+    for size in (16, 20, 24, 32, 40, 48, 64, 128, 256):
+        pm = draw_icon(size)
+        p = QPainter(pm)
+        p.setRenderHint(QPainter.Antialiasing)
+        r = size * 0.6
+        badge = QRectF(size - r, size - r, r, r)
+        p.setPen(QPen(QColor('#FFFFFF'), max(1.0, size / 32)))
+        p.setBrush(QColor('#F08A00'))
+        p.drawEllipse(badge.adjusted(0.5, 0.5, -0.5, -0.5))
+        cup.paint(p, badge.adjusted(r * 0.2, r * 0.2, -r * 0.2, -r * 0.2).toRect())
+        p.end()
+        icon.addPixmap(pm)
+    return icon
+
+
 def now_hhmm() -> str:
     n = dt.datetime.now()
     return hhmm(n.hour * 60 + n.minute)
@@ -233,15 +253,23 @@ class Controller(QObject):
         self.tray = QSystemTrayIcon(app_icon(), self)
         self.tray.setToolTip('cLockedIn')
         menu = QMenu()
-        for text, slot in ((self.tr('Open'), self.show_window), (self.tr('Add extra hours…'), self._add_extra),
-                           (None, None), (self.tr('Quit'), self.quit)):
-            if text is None:
+        self.actions = {}
+        for key, text, slot in (('open', self.tr('Open'), self.show_window),
+                                ('extra', self.tr('Add extra hours…'), self._add_extra), (None, None, None),
+                                ('arrival', self.tr('Set arrival time'), lambda: self.punch('arrival')),
+                                ('departure', self.tr('Set departure time'), lambda: self.punch('departure')),
+                                ('lunch', self.tr('Start lunch break'), self.toggle_lunch), (None, None, None),
+                                ('quit', self.tr('Quit'), self.quit)):
+            if key is None:
                 menu.addSeparator()
                 continue
             a = QAction(text, menu)
             a.triggered.connect(slot)
             menu.addAction(a)
+            self.actions[key] = a
+        menu.aboutToShow.connect(self._update_menu)
         self.menu = menu
+        self.lunch_shown = False  # the tray icon carries the lunch badge
         self.tray.setContextMenu(menu)
         self.tray.activated.connect(lambda reason: self.show_window()
                                     if reason in (QSystemTrayIcon.Trigger, QSystemTrayIcon.DoubleClick) else None)
@@ -301,6 +329,7 @@ class Controller(QObject):
 
     # --- reminders -----------------------------------------------------------------------------------------
     def tick(self):
+        self.refresh_icon()  # the day may have changed from the window too
         if not get_setting(self.conn, 'reminders.enabled'):
             return
         now = self.clock()
@@ -345,6 +374,64 @@ class Controller(QObject):
         if d.choice == 'saved':
             self.win.go_today()
         return d.choice
+
+    # --- recording from the tray menu ---------------------------------------------------------------------------
+    def _now(self) -> tuple[dt.date, str]:
+        now = self.clock()
+        return now.date(), hhmm(now.hour * 60 + now.minute)
+
+    def _update_menu(self):
+        day, _ = self._now()
+        lunch = bg.at_lunch(self.conn, day, self.ctx[0])
+        self.actions['lunch'].setText(self.tr('Finish lunch break') if lunch else self.tr('Start lunch break'))
+        self.actions['departure'].setEnabled(not lunch)
+        self.refresh_icon()
+
+    def refresh_icon(self):
+        lunch = bg.at_lunch(self.conn, self.clock().date(), self.ctx[0])
+        if lunch != self.lunch_shown:
+            self.lunch_shown = lunch
+            self.tray.setIcon(lunch_icon() if lunch else app_icon())
+            self.tray.setToolTip('cLockedIn — ' + self.tr('at lunch') if lunch else 'cLockedIn')
+
+    def tell(self, text: str, error: bool = False):
+        """A notification that only reports what happened: clicking it opens nothing."""
+        if self.tray.isVisible():
+            self.pending = None
+            self.tray.showMessage('cLockedIn', text, QSystemTrayIcon.Warning if error else app_icon(), 8000)
+
+    def _recorded(self, text: str):
+        self.tell(text)
+        self.win.model.reload()
+        self.refresh_icon()
+
+    def punch(self, kind: str):
+        """Today's arrival / departure at the current time; one already there is replaced only if confirmed."""
+        day, at = self._now()
+        fm = formats(self.conn)
+        main = de.day_segments(self.conn, day, self.ctx[0]).main
+        old = (main[0]['start'] if kind == 'arrival' else main[-1]['end']) if main else None
+        if old:
+            text = (self.tr('The arrival is already set at {old}. Replace it with {new}?') if kind == 'arrival' else
+                    self.tr('The departure is already set at {old}. Replace it with {new}?'))
+            if QMessageBox.question(None, 'cLockedIn', text.format(old=fm.t(old), new=fm.t(at))) != QMessageBox.Yes:
+                return
+        try:
+            (de.set_arrival if kind == 'arrival' else de.set_departure)(self.conn, day, at, self.ctx[0], day)
+        except ValueError as e:
+            return self.tell(tr_error(e), error=True)
+        self._recorded((self.tr('Arrival recorded at {time}. Time to cLockIn.') if kind == 'arrival' else
+                        self.tr('Departure recorded at {time}.')).format(time=fm.t(at)))
+
+    def toggle_lunch(self):
+        day, at = self._now()
+        start = not bg.at_lunch(self.conn, day, self.ctx[0])
+        try:
+            (bg.start_lunch if start else bg.finish_lunch)(self.conn, day, at, self.ctx[0])
+        except ValueError as e:
+            return self.tell(tr_error(e), error=True)
+        self._recorded((self.tr('Lunch break from {time}. Enjoy your meal!') if start else
+                        self.tr('Lunch break over at {time}. Time to cLockIn again.')).format(time=formats(self.conn).t(at)))
 
     # --- missing entries -----------------------------------------------------------------------------------
     def check_missing(self, popup: bool):

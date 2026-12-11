@@ -196,6 +196,69 @@ def test_controller_departure_without_arrival(controller, monkeypatch):
     assert len(shown) == 1
 
 
+def test_lunch_from_the_tray(ctx):
+    conn, s, _ = ctx
+    with pytest.raises(de.EditError):
+        bg.start_lunch(conn, DAY, '12:30', s)  # no arrival yet
+    de.set_arrival(conn, DAY, '09:00', s, DAY)
+    assert not bg.at_lunch(conn, DAY, s)
+    bg.start_lunch(conn, DAY, '12:30', s)
+    assert bg.at_lunch(conn, DAY, s)
+    assert not bg.at_lunch(conn, DAY + dt.timedelta(days=1), s)
+    with pytest.raises(de.EditError):
+        bg.start_lunch(conn, DAY, '12:40', s)  # already at lunch
+    bg.finish_lunch(conn, DAY, '12:50', s)
+    assert not bg.at_lunch(conn, DAY, s)
+    with pytest.raises(de.EditError):
+        bg.finish_lunch(conn, DAY, '13:00', s)
+    de.set_departure(conn, DAY, '18:00', s, DAY)  # an early lunch is not doubled by the schedule's one
+    assert [(r['start'], r['end']) for r in de.day_segments(conn, DAY, s).main] == [('09:00', '12:30'),
+                                                                                  ('12:50', '18:00')]
+
+
+def test_controller_tray_menu(controller, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    c, conn, clock, entries, quits = controller
+    s = load_schedule(conn)
+    shown = []
+    monkeypatch.setattr(c.tray, 'showMessage', lambda *a: shown.append(a[1]))
+    monkeypatch.setattr(c.tray, 'isVisible', lambda: True)
+    answers = []
+    monkeypatch.setattr(QMessageBox, 'question', lambda *a, **k: answers.pop(0))
+    main = lambda: [(r['start'], r['end']) for r in de.day_segments(conn, DAY, s).main]  # noqa: E731
+    clock['now'] = at(9, 20)
+    answers.append(QMessageBox.No)  # 09:02 already there: keep it
+    c.punch('arrival')
+    assert main() == [('09:02', None)] and shown == []
+    answers.append(QMessageBox.Yes)
+    c.punch('arrival')
+    assert main() == [('09:20', None)] and 'Time to cLockIn.' in shown[-1]
+    clock['now'] = at(12, 45)
+    c._update_menu()
+    assert c.actions['lunch'].text() == 'Start lunch break' and not c.lunch_shown
+    c.toggle_lunch()
+    assert main() == [('09:20', '12:45')] and 'Enjoy your meal!' in shown[-1]
+    c._update_menu()
+    assert c.actions['lunch'].text() == 'Finish lunch break' and not c.actions['departure'].isEnabled()
+    assert c.lunch_shown
+    clock['now'] = at(13, 30)
+    c.toggle_lunch()
+    assert main() == [('09:20', '12:45'), ('13:30', None)] and 'Time to cLockIn again.' in shown[-1]
+    assert not c.lunch_shown
+    clock['now'] = at(18, 5)
+    c.punch('departure')
+    assert main() == [('09:20', '12:45'), ('13:30', '18:05')] and '18:05' in shown[-1]
+    c.toggle_lunch()  # the day is closed: an error notification, nothing changes
+    assert main() == [('09:20', '12:45'), ('13:30', '18:05')] and len(shown) == 5
+
+
+def test_lunch_icon():
+    from PySide6.QtWidgets import QApplication
+    from clockedin.ui.tray import lunch_icon
+    QApplication.instance() or QApplication([])
+    assert not lunch_icon().pixmap(32).isNull()
+
+
 def test_distance():
     from clockedin.location import distance_m
     assert abs(distance_m(46.0, 9.0, 45.0, 9.0) - 111_195) < 50

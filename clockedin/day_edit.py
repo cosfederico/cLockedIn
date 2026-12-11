@@ -101,8 +101,8 @@ def set_departure(conn, date, text, schedule, now):
         raise EditError('the departure must be after the start of the last interval')
     win = lunch_window(schedule, date)
     with transaction(conn):
-        if last['end'] is None and win and s < win[0] and e > win[1]:
-            # closing a live arrival: the schedule's lunch break is assumed taken (plan §2.2)
+        if last['end'] is None and len(main) == 1 and win and s < win[0] and e > win[1]:
+            # closing a live arrival with no break recorded: the schedule's lunch break is assumed taken (plan §2.2)
             _update(conn, last['id'], end=hhmm(win[0]))
             _add(conn, date, hhmm(win[1]), t, last['activity'], now)
         else:

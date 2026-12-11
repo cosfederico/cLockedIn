@@ -161,7 +161,8 @@ Every document comes out as Word and PDF, and every version is kept.
 ### And also
 
 - **Reminders and autofill in the background.** Starts with Windows in the tray, reminds you to set your arrival
-  and departure, and can fill the day from when the computer was on.
+  and departure, and can fill the day from when the computer was on. Right-click the tray icon to clock in, out
+  and to lunch at the current time.
 - **Import what you already have.** Old timesheets from Word or Excel (any layout, with a column mapping you
   confirm), Android call logs and Google Timeline exports. Imported time is a **proposal** until you accept it.
 - **Chat analysis (optional).** Finds work done outside office hours in a WhatsApp or Teams export, with a provider

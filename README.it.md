@@ -162,7 +162,8 @@ Ogni documento esce in Word e in PDF, e ogni versione viene conservata.
 ### E inoltre
 
 - **Promemoria e autocompilazione in background.** Parte con Windows nell'area di notifica, ti ricorda di segnare
-  arrivo e uscita e può compilare la giornata da quando il computer era acceso.
+  arrivo e uscita e può compilare la giornata da quando il computer era acceso. Con il tasto destro sull'icona segni
+  entrata, uscita e pausa pranzo all'ora attuale.
 - **Importa quello che hai già.** Vecchi fogli ore da Word o Excel (qualsiasi impaginazione, con una mappatura delle
   colonne che confermi tu), registro chiamate Android ed esportazioni di Google Timeline. Il tempo importato resta
   una **proposta** finché non lo accetti.

@@ -205,6 +205,7 @@ DEFAULT_SETTINGS = {
     'autofill.review': True,  # review autofilled entries at the next launch
     'autofill.departure_on_shutdown': True,  # Windows shuts down with today open: that time is the departure
     'background.ignored_missing': [],  # days the user chose to leave empty
+    'tray.lunch_date': None,  # day of a lunch break started from the tray (see background.at_lunch)
     'geolocation.enabled': False,  # sample the position to fill Place (needs Windows location permission)
     'geolocation.interval_min': 60,
     'autofill.departure_from_location': False,  # autofilled departure = last time seen near the office

@@ -5,6 +5,11 @@ is on [GitHub](https://github.com/cosfederico/cLockedIn/releases) with its Windo
 
 ## Unreleased
 
+- Record times from the tray icon (right click): *Set arrival time* and *Set departure time* use the current time
+  (one already set is replaced only if you confirm), *Start lunch break* / *Finish lunch break* close the morning
+  and open the afternoon. Each one confirms with a notification, or tells you what went wrong. While you are at
+  lunch the icon shows a cup.
+- A departure set after a recorded break no longer adds the schedule's lunch break again.
 - New *Settings → Notifications* page: every reminder, its interval, and every window the app opens on its own,
   each with its own switch.
 - The arrival reminder repeats every 10 minutes until the arrival is set (it used to stop after an hour).

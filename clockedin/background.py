@@ -85,6 +85,27 @@ class Reminders:
         return kind
 
 
+def at_lunch(conn, day: dt.date, schedule: Schedule) -> bool:
+    """Lunch break started from the tray and not finished: the morning is closed, nothing after it yet."""
+    main = de.day_segments(conn, day, schedule).main
+    return get_setting(conn, 'tray.lunch_date') == day.isoformat() and len(main) == 1 and main[0]['end'] is not None
+
+
+def start_lunch(conn, day: dt.date, at: str, schedule: Schedule) -> None:
+    main = de.day_segments(conn, day, schedule).main
+    if len(main) != 1 or main[0]['end'] is not None:
+        raise de.EditError('a lunch break starts after the arrival, before any other break or the departure')
+    de.set_cell(conn, day, 'm_out', at, schedule, day)
+    set_setting(conn, 'tray.lunch_date', day.isoformat())
+
+
+def finish_lunch(conn, day: dt.date, at: str, schedule: Schedule) -> None:
+    if not at_lunch(conn, day, schedule):
+        raise de.EditError('no lunch break in progress')
+    de.set_cell(conn, day, 'a_in', at, schedule, day)
+    set_setting(conn, 'tray.lunch_date', None)
+
+
 def missing_entries(conn, schedule: Schedule, calendar: Calendar, today: dt.date) -> list[tuple[dt.date, str]]:
     """Past working days, since the first launch, with no times ('times') or no departure ('departure'),
     except the ones the user chose to leave empty (plan §8.7)."""
