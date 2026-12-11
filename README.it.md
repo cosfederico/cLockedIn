@@ -283,8 +283,8 @@ Word funziona anche senza, e l'anteprima dei file Word mostra una versione sempl
 <summary><strong>Ho chiuso la finestra ma l'app è ancora aperta</strong></summary>
 
 È voluto: cLockedIn resta nell'area di notifica per ricordarti arrivo e uscita. Per uscire usa *Esci* dall'icona
-nell'area di notifica o <kbd>Ctrl</kbd>+<kbd>Q</kbd>. *Impostazioni → In background* controlla l'avvio con Windows e
-i promemoria.
+nell'area di notifica o <kbd>Ctrl</kbd>+<kbd>Q</kbd>. *Impostazioni → In background* controlla l'avvio con Windows,
+*Impostazioni → Notifiche* i promemoria.
 </details>
 
 <details>

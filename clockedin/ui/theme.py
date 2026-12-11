@@ -41,7 +41,7 @@ ICONS = dict(home='E80F', calendar='E787', clock='E823', add='E710', delete='E74
              info='E946', close='E711', print='E749', zoom_in='E8A3', zoom_out='E71F', fit='E9A6', more='E712',
              share='E72D', cup='EC32', report='E9F9', archive='E7B8', schedule='EE93', open_ext='E8A7',
              power='E7E8', library='E8F1', copy='E8C8', chart='E9D2', review='F0E3', checklist='EADF',
-             cloud='E753', person='E77B', sync='E895', clear='E894', mark='E7C1', sun='E706', moon='E708', work='E821', people='E716', video='E714', arrow='E72A')
+             cloud='E753', person='E77B', sync='E895', clear='E894', mark='E7C1', sun='E706', moon='E708', work='E821', people='E716', video='E714', arrow='E72A', bell='EA8F')
 
 _tokens = dict(LIGHT)
 _mode = 'light'

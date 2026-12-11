@@ -3,6 +3,18 @@
 Notable changes to cLockedIn, newest first. Versions follow [semantic versioning](https://semver.org). Each release
 is on [GitHub](https://github.com/cosfederico/cLockedIn/releases) with its Windows installer.
 
+## Unreleased
+
+- New *Settings → Notifications* page: every reminder, its interval, and every window the app opens on its own,
+  each with its own switch.
+- The arrival reminder repeats every 10 minutes until the arrival is set (it used to stop after an hour).
+- The departure reminder comes even if the arrival was never set; its window then asks for both.
+- *Not today* is on the arrival reminder too, and stops all reminders for the day.
+- The reminder about past days with missing times comes every 30 minutes (was 10) and obeys the reminders switch.
+- Days you chose to leave empty can be reported again (*Also warn about the days I chose to leave empty*).
+- When Windows shuts down with today still open, that time is recorded as the departure even with autofill off
+  (marked to check at the next start; switch in *Settings → Background*).
+
 ## 1.1.1 — 2026-12-11
 
 - After an update from inside the app, the new version opens by itself when the installation ends.

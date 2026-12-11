@@ -51,31 +51,31 @@ def day_status(conn, day: dt.date, schedule: Schedule, calendar: Calendar) -> Da
 
 
 class Reminders:
-    """Which reminder is due at `now` (plan §8.2-8.3). Each slot fires once."""
+    """Which reminder is due at `now` (plan §8.2-8.3). Each slot fires once; started late, only the last one."""
 
-    def __init__(self, morning_count=5, morning_step=15, evening_lead=10, evening_repeat=15):
-        self.morning_count, self.morning_step = morning_count, morning_step
-        self.evening_lead, self.evening_repeat = evening_lead, evening_repeat
+    def __init__(self, arrival=True, arrival_every=10, departure=True, evening_lead=10, evening_repeat=15):
+        self.arrival, self.arrival_every = arrival, max(1, arrival_every)
+        self.departure, self.evening_lead, self.evening_repeat = departure, evening_lead, max(1, evening_repeat)
         self.fired: set = set()
-        self.not_today: dt.date | None = None  # the user chose "not today" for the departure
+        self.not_today: dt.date | None = None  # the user chose "not today": no more reminders that day
 
     @classmethod
     def from_settings(cls, conn) -> 'Reminders':
-        return cls(get_setting(conn, 'reminders.morning_count'), get_setting(conn, 'reminders.morning_step_min'),
-                   get_setting(conn, 'reminders.evening_lead_min'), get_setting(conn, 'reminders.evening_repeat_min'))
+        return cls(*(get_setting(conn, f'reminders.{k}') for k in (
+            'arrival', 'arrival_every_min', 'departure', 'evening_lead_min', 'evening_repeat_min')))
 
     def due(self, now: dt.datetime, st: DayStatus) -> str | None:
-        """'arrival', 'departure' or None."""
-        if not st.workday or st.start is None:
+        """'arrival', 'departure' or None. Departure reminders don't wait for the arrival (their window asks
+        for both); from then on they replace the arrival ones."""
+        if not st.workday or st.start is None or self.not_today == now.date():
             return None
         m, day = now.hour * 60 + now.minute, now.date()
-        if not st.has_arrival:
-            last = max((k for k in range(self.morning_count) if m >= st.start + k * self.morning_step), default=None)
-            return self._fire('arrival', day, last)
-        if st.open and self.not_today != day:
-            first = st.end - self.evening_lead
-            slot = None if m < first else 0 if m < st.end else 1 + (m - st.end) // self.evening_repeat
+        first = st.end - self.evening_lead
+        if self.departure and (st.open or not st.has_arrival) and m >= first:
+            slot = 0 if m < st.end else 1 + (m - st.end) // self.evening_repeat
             return self._fire('departure', day, slot)
+        if self.arrival and not st.has_arrival and m >= st.start:
+            return self._fire('arrival', day, (m - st.start) // self.arrival_every)
         return None
 
     def _fire(self, kind, day, slot):
@@ -90,7 +90,8 @@ def missing_entries(conn, schedule: Schedule, calendar: Calendar, today: dt.date
     except the ones the user chose to leave empty (plan §8.7)."""
     first = get_setting(conn, 'app.first_run')
     since = max(dt.date.fromisoformat(first) if first else today, today - dt.timedelta(days=62))
-    ignored = set(get_setting(conn, 'background.ignored_missing'))
+    ignored = set() if get_setting(conn, 'reminders.missing_include_empty') else \
+        set(get_setting(conn, 'background.ignored_missing'))
     out, d = [], since
     while d < today:
         if d.isoformat() not in ignored:
@@ -152,8 +153,9 @@ def accept_autofill(conn, ids: list[int] | None = None) -> None:
 
 
 def on_shutdown(conn, now: dt.datetime, schedule: Schedule) -> None:
-    """Windows is shutting down: no time for a dialog (plan §8.6)."""
-    if get_setting(conn, 'autofill.enabled'):
+    """Windows is shutting down: no time for a dialog (plan §8.6). Today still open: this is the departure,
+    marked as autofilled so it can be checked at the next start."""
+    if get_setting(conn, 'autofill.departure_on_shutdown'):
         close_open(conn, now.date(), departure_time(conn, now), schedule, mark_autofill=True)
     log(conn, 'shutdown', at=now)
 

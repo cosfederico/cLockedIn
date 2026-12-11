@@ -272,7 +272,7 @@ works without it, and previews of Word files fall back to a simplified view of t
 <summary><strong>I closed the window but the app is still running</strong></summary>
 
 That is on purpose: cLockedIn stays in the tray to remind you about arrival and departure. Use *Quit* from the tray
-icon or <kbd>Ctrl</kbd>+<kbd>Q</kbd> to exit. *Settings → Background* controls start with Windows and the reminders.
+icon or <kbd>Ctrl</kbd>+<kbd>Q</kbd> to exit. *Settings → Background* controls start with Windows; *Settings → Notifications* the reminders.
 </details>
 
 <details>

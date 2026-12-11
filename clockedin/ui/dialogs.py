@@ -471,17 +471,14 @@ class SettingsDialog(QDialog):
         form = self.tab(self.tr('Background'), 'clock')
         self.checks = {}
         for key, label in (('autostart', 'Start with Windows (in the tray)'),
-                           ('reminders.enabled', 'Remind me to record arrival and departure'),
-                           ('autofill.enabled', 'Autofill: arrival = first start of the day, departure = exit / shutdown'),
-                           ('autofill.review', 'Ask me to check autofilled times at the next start'),
+                           ('autofill.enabled', 'Autofill: arrival = first start of the day, departure = exit'),
+                           ('autofill.departure_on_shutdown', 'When Windows shuts down with today still open, '
+                                                              'record that time as the departure'),
                            ('geolocation.enabled', 'Use my location to fill Place (office / remote); '
                                                    'only the decision is kept, never the position'),
-                           ('autofill.departure_from_location', 'Autofill departure: last time I was near the office'),
-                           ('updates.check', 'Check for new versions at start (asks GitHub, once a day)')):
-            box = QCheckBox(self.tr(label))
-            box.setChecked(bool(get_setting(conn, key)))
-            self.checks[key] = box
-            form.addRow('', box)
+                           ('autofill.departure_from_location', 'Autofill departure: last time I was near the office')):
+            form.addRow('', self._check(key, self.tr(label)))
+        self._notifications_tab()
         self._agent_tab()
         box = _buttons(self)
         box.setContentsMargins(12, 0, 12, 0)
@@ -506,6 +503,56 @@ class SettingsDialog(QDialog):
         QListWidgetItem(theme.icon(icon, 'muted', 20), title, self.nav)
         self.nav.setCurrentRow(0)
         return form
+
+    def _check(self, key: str, text: str) -> QCheckBox:
+        box = QCheckBox(text)
+        box.setChecked(bool(get_setting(self.conn, key)))
+        self.checks[key] = box
+        return box
+
+    def _notifications_tab(self):
+        """Every reminder and every window the app opens on its own."""
+        form = self.tab(self.tr('Notifications'), 'bell')
+        self.spins = {}
+
+        def spin(key, text, low=1):
+            box = QSpinBox()
+            box.setRange(low, 240)
+            box.setSuffix(' min')
+            box.setValue(get_setting(self.conn, key))
+            self.spins[key] = box
+            return text, box
+
+        master = self._check('reminders.enabled', self.tr('Show reminders in the Windows notification area'))
+        form.addRow(master)
+        for key, text, spins in (
+                ('reminders.arrival', self.tr('Arrival: from the schedule start until it is set'),
+                 [spin('reminders.arrival_every_min', self.tr('every'))]),
+                ('reminders.departure', self.tr('Departure: until it is set, even without an arrival'),
+                 [spin('reminders.evening_lead_min', self.tr('from before the end'), low=0),
+                  spin('reminders.evening_repeat_min', self.tr('then every'))]),
+                ('reminders.missing', self.tr('Past days with missing times'),
+                 [spin('reminders.missing_every_min', self.tr('every'))])):
+            row = QWidget()
+            lay = QHBoxLayout(row)
+            lay.setContentsMargins(24, 0, 0, 0)
+            lay.addWidget(self._check(key, text))
+            lay.addStretch()
+            for label, box in spins:
+                lay.addWidget(QLabel(label))
+                lay.addWidget(box)
+            row.setEnabled(master.isChecked())
+            master.toggled.connect(row.setEnabled)
+            form.addRow(row)
+        head = QLabel(self.tr('Windows the app opens on its own'))
+        head.setObjectName('H2')
+        form.addRow(head)
+        for key, label in (('reminders.missing_at_start', 'At start, list the past days with missing times'),
+                           ('reminders.missing_include_empty', 'Also warn about the days I chose to leave empty'),
+                           ('autofill.review', 'At start, ask me to check autofilled times'),
+                           ('reminders.departure_on_quit', "When I quit, ask for today's departure if it is missing"),
+                           ('updates.check', 'Tell me when a new version is out (asks GitHub at start, once a day)')):
+            form.addRow(self._check(key, self.tr(label)))
 
     def _agent_tab(self):
         from clockedin.agent import providers
@@ -566,6 +613,7 @@ class SettingsDialog(QDialog):
                            ('doc.language', self.doc_language.currentData()),
                            ('office.lat', office[0]), ('office.lon', office[1]),
                            *((k, box.isChecked()) for k, box in self.checks.items()),
+                           *((k, box.value()) for k, box in self.spins.items()),
                            ('agent.provider', self.provider.currentData()),
                            ('agent.base_url', self.base_url.text().strip()), ('agent.model', self.model.text().strip()),
                            ('agent.parallel', self.parallel.value()),

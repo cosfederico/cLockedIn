@@ -108,12 +108,12 @@ Intervals with no departure yet ("open") are kept but never counted until closed
 
 | Module | What |
 |---|---|
-| `clockedin/background.py` | Logic without Qt, driven by a clock argument: arrival reminders from the schedule start (every 15 min, 5 times), departure reminders from 10 min before the schedule end then every 15 min until set or "not today"; missing-entry check (past working days since the first launch with no times or no departure, except days left empty); live autofill (arrival = first launch, departure = exit / shutdown, marked for review); event log (launch, exit, shutdown, notifications) |
-| `clockedin/ui/tray.py` | Tray icon (Open, Add extra hours, Quit), closing the window keeps the app in the tray, 30 s reminder timer with notifications that open a quick-entry dialog, exit prompt for the departure, shutdown handling (no dialog: autofill or a logged time), missing-days dialog re-notified every 10 min, autofill review at launch (accept / edit / delete / accept all) |
+| `clockedin/background.py` | Logic without Qt, driven by a clock argument: arrival reminders from the schedule start every 10 min until set, departure reminders (also without an arrival) from 10 min before the schedule end, then at the end and every 15 min until set or "not today"; missing-entry check (past working days since the first launch with no times or no departure, except days left empty unless asked); live autofill (arrival = first launch, departure = exit / shutdown, marked for review); event log (launch, exit, shutdown, notifications) |
+| `clockedin/ui/tray.py` | Tray icon (Open, Add extra hours, Quit), closing the window keeps the app in the tray, 30 s reminder timer with notifications that open a quick-entry dialog, exit prompt for the departure, shutdown handling (no dialog: today's open day gets the shutdown time as its departure, to review), missing-days notification every 30 min, autofill review at launch (accept / edit / delete / accept all) |
 | `clockedin/autostart.py` | Start with Windows: per-user `Run` registry value with `--autostart` (opens in the tray). No admin rights |
 | `clockedin/app.py` | One running app per database: a second launch brings the first to the front |
 
-All of it is controlled from *File → Settings* (start with Windows, reminders, autofill, review).
+All of it is controlled from *File → Settings*: *Background* (start with Windows, autofill, shutdown, location) and *Notifications* (each reminder and its interval, the windows at start and exit, update notices).
 
 ## Stage 5: evidence importers
 

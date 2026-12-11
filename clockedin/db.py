@@ -189,13 +189,21 @@ DEFAULT_SETTINGS = {
     # background behaviour (plan §8)
     'app.first_run': None,  # date of the first launch: the missing-entry check never looks before it
     'autostart': True,  # start at Windows logon
+    # notifications: tray reminders (all under reminders.enabled) and the windows at start and exit
     'reminders.enabled': True,
-    'reminders.morning_count': 5,  # arrival reminders from the schedule start ...
-    'reminders.morning_step_min': 15,  # ... every 15 min (09:00, 09:15 ... 10:00)
-    'reminders.evening_lead_min': 10,  # first departure reminder before the schedule end (17:50)
-    'reminders.evening_repeat_min': 15,  # then at the end and every 15 min until set
-    'autofill.enabled': False,  # arrival = first launch, departure = exit/shutdown, marked to review
+    'reminders.arrival': True,  # from the schedule start until set, every ...
+    'reminders.arrival_every_min': 10,
+    'reminders.departure': True,  # even without an arrival: first before the schedule end (17:50) ...
+    'reminders.evening_lead_min': 10,
+    'reminders.evening_repeat_min': 15,  # ... then at the end and every 15 min until set
+    'reminders.missing': True,  # past days with missing times, every ...
+    'reminders.missing_every_min': 30,
+    'reminders.missing_at_start': True,  # list them in a window at start
+    'reminders.missing_include_empty': False,  # also the days the user chose to leave empty
+    'reminders.departure_on_quit': True,  # ask for today's departure on Quit if it is missing
+    'autofill.enabled': False,  # arrival = first launch, departure = exit, marked to review
     'autofill.review': True,  # review autofilled entries at the next launch
+    'autofill.departure_on_shutdown': True,  # Windows shuts down with today open: that time is the departure
     'background.ignored_missing': [],  # days the user chose to leave empty
     'geolocation.enabled': False,  # sample the position to fill Place (needs Windows location permission)
     'geolocation.interval_min': 60,

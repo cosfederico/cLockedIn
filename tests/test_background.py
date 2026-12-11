@@ -25,25 +25,33 @@ def status(**k):
     return bg.DayStatus(**{'workday': True, 'has_arrival': False, 'open': False, 'start': 540, 'end': 1080, **k})
 
 
+def fired(r, st, start, end):
+    return [(t, k) for t in range(start, end) if (k := r.due(at(t // 60, t % 60), st))]
+
+
 def test_morning_reminders():
-    r = bg.Reminders()
     st = status()
-    fired = [t for t in range(8 * 60 + 50, 10 * 60 + 30) if r.due(at(t // 60, t % 60), st)]
-    assert fired == [540, 555, 570, 585, 600]  # 09:00, 09:15, 09:30, 09:45, 10:00
+    got = fired(bg.Reminders(), st, 8 * 60 + 50, 19 * 60)
+    assert [t for t, k in got if k == 'arrival'] == list(range(540, 1070, 10))  # every 10 min until 17:50 ...
+    assert [t for t, k in got if k == 'departure'] == [1070, 1080, 1095, 1110, 1125]  # ... then the departure
     assert bg.Reminders().due(at(9, 40), st) == 'arrival'  # started late: one reminder, not a burst
     assert bg.Reminders().due(at(9, 40), status(has_arrival=True)) is None
     assert bg.Reminders().due(at(9, 0), status(workday=False)) is None
+    no_departure = fired(bg.Reminders(departure=False), st, 9 * 60, 24 * 60)
+    assert no_departure[-1] == (1430, 'arrival')  # the whole day
+    assert fired(bg.Reminders(arrival=False, departure=False), st, 0, 24 * 60) == []
 
 
 def test_evening_reminders():
     r = bg.Reminders()
     st = status(has_arrival=True, open=True)
-    fired = [t for t in range(17 * 60 + 40, 19 * 60) if r.due(at(t // 60, t % 60), st)]
-    assert fired == [1070, 1080, 1095, 1110, 1125]  # 17:50, 18:00, then every 15 min
+    assert fired(r, st, 17 * 60 + 40, 19 * 60) == [(t, 'departure') for t in (1070, 1080, 1095, 1110, 1125)]
     r = bg.Reminders()
     r.not_today = DAY
-    assert r.due(at(18), st) is None
+    assert r.due(at(18), st) is None and r.due(at(10), status()) is None  # nothing more today
     assert bg.Reminders().due(at(18), status(has_arrival=True, open=False)) is None
+    r = bg.Reminders(evening_lead=0, evening_repeat=30)
+    assert [t for t, _ in fired(r, st, 17 * 60, 19 * 60 + 1)] == [1080, 1110, 1140]
 
 
 @pytest.fixture
@@ -64,6 +72,9 @@ def test_missing_entries(ctx):
     assert bg.missing_entries(conn, s, cal, DAY) == [(dt.date(2026, 6, 3), 'times'), (dt.date(2026, 6, 4), 'departure')]
     bg.leave_empty(conn, [dt.date(2026, 6, 3)])
     assert bg.missing_entries(conn, s, cal, DAY) == [(dt.date(2026, 6, 4), 'departure')]
+    db.set_setting(conn, 'reminders.missing_include_empty', True)  # warn about them again
+    assert len(bg.missing_entries(conn, s, cal, DAY)) == 2
+    db.set_setting(conn, 'reminders.missing_include_empty', False)
     db.set_setting(conn, 'app.first_run', '2026-06-10')  # never before the first launch
     assert bg.missing_entries(conn, s, cal, DAY) == []
 
@@ -86,12 +97,14 @@ def test_live_autofill_and_review(ctx):
 def test_shutdown(ctx):
     conn, s, _ = ctx
     de.set_arrival(conn, DAY, '09:00', s, DAY)
-    bg.on_shutdown(conn, at(18, 40), s)  # autofill off: only logged, the next launch reports the day
+    db.set_setting(conn, 'autofill.departure_on_shutdown', False)
+    bg.on_shutdown(conn, at(18, 40), s)  # switched off: only logged, the next launch reports the day
     assert bg.last_event_time(conn, 'shutdown', DAY) == '18:40'
     assert de.day_segments(conn, DAY, s).main[-1]['end'] is None
-    db.set_setting(conn, 'autofill.enabled', True)
+    db.set_setting(conn, 'autofill.departure_on_shutdown', True)  # the default, even with autofill off
     bg.on_shutdown(conn, at(18, 45), s)
     assert [r['end'] for r in de.day_segments(conn, DAY, s).main] == ['13:00', '18:45']
+    assert len(bg.pending_autofill(conn)) == 2  # to check at the next start
 
 
 @pytest.mark.skipif(sys.platform != 'win32', reason='Windows registry')
@@ -154,6 +167,33 @@ def test_controller_reminder_and_quit(controller):
     c.quit()  # departure already set: no prompt
     assert entries == ['arrival', 'departure'] and quits == [1]
     assert bg.first_event_time(conn, 'exit', DAY) == '17:50'
+
+
+def test_controller_departure_without_arrival(controller, monkeypatch):
+    c, conn, clock, entries, quits = controller
+    s = load_schedule(conn)
+    conn.execute('DELETE FROM segment')  # the arrival was never recorded
+    shown = []
+    monkeypatch.setattr(c.tray, 'showMessage', lambda *a: shown.append(a[1]))
+    monkeypatch.setattr(c.tray, 'isVisible', lambda: True)
+    clock['now'] = at(17, 50)
+    c.tick()
+    assert c.pending == 'departure'
+    c._message_clicked()  # the window asks for both; the arrival is prefilled with the first launch
+    assert [(r['start'], r['end']) for r in de.day_segments(conn, DAY, s).main] == [('09:05', '13:00'),
+                                                                                  ('14:00', '18:30')]
+    db.set_setting(conn, 'app.first_run', '2026-06-01')  # past days with no times
+    db.set_setting(conn, 'reminders.missing', False)  # the missing-days balloon obeys its switch ...
+    shown.clear()
+    c.check_missing(popup=False)
+    assert shown == []
+    db.set_setting(conn, 'reminders.missing', True)
+    db.set_setting(conn, 'reminders.enabled', False)  # ... and the main reminders switch
+    c.check_missing(popup=False)
+    assert shown == []
+    db.set_setting(conn, 'reminders.enabled', True)
+    c.check_missing(popup=False)
+    assert len(shown) == 1
 
 
 def test_distance():

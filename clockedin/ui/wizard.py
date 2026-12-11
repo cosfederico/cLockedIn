@@ -84,7 +84,7 @@ class FirstRunWizard(QWizard):
         self.checks = {}
         for key, label in (('autostart', 'Start with Windows (in the tray)'),
                            ('reminders.enabled', 'Remind me to record arrival and departure'),
-                           ('autofill.enabled', 'Autofill: arrival = first start of the day, departure = exit / shutdown')):
+                           ('autofill.enabled', 'Autofill: arrival = first start of the day, departure = exit')):
             box = QCheckBox(self.tr(label))
             box.setChecked(bool(get_setting(conn, key)))
             self.checks[key] = box

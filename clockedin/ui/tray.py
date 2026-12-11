@@ -66,9 +66,10 @@ def now_hhmm() -> str:
 
 
 class QuickEntryDialog(QDialog):
-    """'Arrival time' / 'Departure time', prefilled and editable (plan §7.5). Esc = ignore."""
+    """'Arrival time' / 'Departure time', prefilled and editable (plan §7.5). Esc = ignore.
+    A departure on a day without an arrival also asks for the arrival (`arrival` = its suggestion)."""
 
-    def __init__(self, conn, day: dt.date, kind: str, suggestion: str, parent=None):
+    def __init__(self, conn, day: dt.date, kind: str, suggestion: str, parent=None, arrival: str | None = None):
         super().__init__(parent)
         self.conn, self.day, self.kind = conn, day, kind
         self.choice = 'ignored'
@@ -76,15 +77,20 @@ class QuickEntryDialog(QDialog):
         self.setWindowFlag(Qt.WindowStaysOnTopHint)
         lay = QVBoxLayout(self)
         lay.addWidget(QLabel(f'{formats(conn).d(day)}'))
-        self.time = TimeEdit(suggestion, twelve=formats(conn).time == '12h')
+        twelve = formats(conn).time == '12h'
+        self.arrival = TimeEdit(arrival, twelve=twelve) if arrival else None
+        if self.arrival:
+            lay.addWidget(QLabel(self.tr('Arrival')))
+            lay.addWidget(self.arrival)
+            lay.addWidget(QLabel(self.tr('Departure')))
+        self.time = TimeEdit(suggestion, twelve=twelve)
         lay.addWidget(self.time)
         buttons = QDialogButtonBox()
         buttons.addButton(self.tr('Save'), QDialogButtonBox.AcceptRole)
         buttons.addButton(self.tr('Ignore'), QDialogButtonBox.RejectRole)
-        if kind == 'departure':
-            later = buttons.addButton(self.tr('Not today'), QDialogButtonBox.DestructiveRole)
-            later.setToolTip(self.tr('No more departure reminders today'))
-            later.clicked.connect(self._not_today)
+        later = buttons.addButton(self.tr('Not today'), QDialogButtonBox.DestructiveRole)
+        later.setToolTip(self.tr('No more reminders today'))
+        later.clicked.connect(self._not_today)
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
         lay.addWidget(buttons)
@@ -96,8 +102,11 @@ class QuickEntryDialog(QDialog):
     def accept(self):
         from clockedin.rules import load_schedule
         try:
+            schedule = load_schedule(self.conn)
+            if self.arrival:
+                de.set_arrival(self.conn, self.day, self.arrival.value(), schedule, self.day)
             setter = de.set_arrival if self.kind == 'arrival' else de.set_departure
-            setter(self.conn, self.day, self.time.value(), load_schedule(self.conn), self.day)
+            setter(self.conn, self.day, self.time.value(), schedule, self.day)
         except ValueError as e:
             QMessageBox.warning(self, self.windowTitle(), tr_error(e))
             return
@@ -240,9 +249,10 @@ class Controller(QObject):
         window.hide_on_close = QSystemTrayIcon.isSystemTrayAvailable()
         if window.hide_on_close:
             self.tray.show()
+        window.winId()  # a native window, even if never shown, so Windows tells us when it shuts down
         app.commitDataRequest.connect(self._shutdown)
         self.timer = QTimer(self, interval=30_000, timeout=self.tick)
-        self.missing_timer = QTimer(self, interval=10 * 60_000, timeout=lambda: self.check_missing(popup=False))
+        self.missing_timer = QTimer(self, timeout=lambda: self.check_missing(popup=False))
         self.geo_timer = QTimer(self, timeout=self.sample_position)
         self.startup(autostart_launch)
 
@@ -264,7 +274,8 @@ class Controller(QObject):
         self.timer.start()
         self.missing_timer.start()
         self.sample_position()
-        self.check_missing(popup=True)
+        if get_setting(self.conn, 'reminders.missing_at_start'):
+            self.check_missing(popup=True)
         self.tick()
 
     def _ctx(self):
@@ -276,6 +287,7 @@ class Controller(QObject):
         self.reminders = bg.Reminders.from_settings(self.conn)
         self.reminders.fired, self.reminders.not_today = fired, not_today
         self.ctx = self._ctx()
+        self.missing_timer.setInterval(max(1, get_setting(self.conn, 'reminders.missing_every_min')) * 60_000)
         self.geo_timer.setInterval(get_setting(self.conn, 'geolocation.interval_min') * 60_000)
         if get_setting(self.conn, 'geolocation.enabled'):
             self.geo_timer.start()
@@ -320,7 +332,13 @@ class Controller(QObject):
 
     def quick_entry(self, kind: str) -> str:
         today = self.clock().date()
-        d = QuickEntryDialog(self.conn, today, kind, self.suggestion(kind), self.win)
+        arrival = None
+        if kind == 'departure':
+            st = bg.day_status(self.conn, today, *self.ctx)
+            if not st.has_arrival:
+                arrival = bg.first_event_time(self.conn, 'launch', today) or (st.start is not None and hhmm(st.start)) \
+                    or now_hhmm()
+        d = QuickEntryDialog(self.conn, today, kind, self.suggestion(kind), self.win, arrival=arrival)
         d.exec()
         if d.choice == 'not_today':
             self.reminders.not_today = today
@@ -335,6 +353,8 @@ class Controller(QObject):
         if not missing:
             return
         if not popup:
+            if not (get_setting(self.conn, 'reminders.enabled') and get_setting(self.conn, 'reminders.missing')):
+                return
             self.pending = 'missing'
             if self.tray.isVisible():
                 self.tray.showMessage('cLockedIn', self.tr('{n} working days have missing times').format(
@@ -388,7 +408,7 @@ class Controller(QObject):
         today = self.clock().date()
         st = bg.day_status(self.conn, today, *self.ctx)
         if st.workday and st.open:
-            choice = self.quick_entry('departure')
+            choice = self.quick_entry('departure') if get_setting(self.conn, 'reminders.departure_on_quit') else None
             if choice != 'saved' and get_setting(self.conn, 'autofill.enabled'):
                 bg.close_open(self.conn, today, self.suggestion('departure'), self.ctx[0], mark_autofill=True)
         bg.log(self.conn, 'exit', at=self.clock())
