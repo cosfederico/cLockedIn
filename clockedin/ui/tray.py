@@ -308,6 +308,14 @@ class Controller(QObject):
             menu.addAction(a)
             self.actions[key] = a
         menu.aboutToShow.connect(self._update_menu)
+        self.snooze_menu = QMenu(self.tr('Snooze notifications'), menu)
+        for text, length in ((self.tr('For 1 hour'), 1), (self.tr('For 2 hours'), 2), (self.tr('For 4 hours'), 4),
+                             (self.tr('For today'), 'day'), (self.tr('For this week'), 'week')):
+            self.snooze_menu.addAction(text, lambda n=length: self.snooze(self._snooze_end(n)))
+        self.snooze_menu.addSeparator()
+        self.actions['resume'] = self.snooze_menu.addAction(self.tr('Resume notifications'), lambda: self.snooze(None))
+        menu.insertMenu(self.actions['quit'], self.snooze_menu)
+        menu.insertSeparator(self.actions['quit'])
         self.menu = menu
         self.lunch_shown = False  # the tray icon carries the lunch badge
         self.tray.setContextMenu(menu)
@@ -392,7 +400,35 @@ class Controller(QObject):
             on_click()
 
     def _notifying(self, key: str | None = None) -> bool:
-        return bool(get_setting(self.conn, 'reminders.enabled') and (key is None or get_setting(self.conn, key)))
+        return bool(get_setting(self.conn, 'reminders.enabled') and (key is None or get_setting(self.conn, key))
+                    and self.snoozed_until() is None)
+
+    # --- snooze ------------------------------------------------------------------------------------------------
+    def snoozed_until(self) -> dt.datetime | None:
+        """Notifications are quiet until then (kept across restarts); what falls due meanwhile comes after."""
+        value = get_setting(self.conn, 'reminders.snoozed_until')
+        until = dt.datetime.fromisoformat(value) if value else None
+        return until if until and until > self.clock() else None
+
+    def _snooze_end(self, length) -> dt.datetime:
+        now = self.clock().replace(second=0, microsecond=0)
+        if length == 'day':
+            return dt.datetime.combine(now.date() + dt.timedelta(days=1), dt.time())
+        if length == 'week':
+            return dt.datetime.combine(now.date() + dt.timedelta(days=7 - now.weekday()), dt.time())
+        return now + dt.timedelta(hours=length)
+
+    def _when(self, at: dt.datetime) -> str:
+        fm = formats(self.conn)
+        time = fm.t(at.hour * 60 + at.minute)
+        return time if at.date() == self.clock().date() else f'{weekday(at.date())} {fm.d(at.date())} {time}'
+
+    def snooze(self, until: dt.datetime | None):
+        """Quiet notifications until `until`; None = back on now."""
+        set_setting(self.conn, 'reminders.snoozed_until', until and until.isoformat(timespec='minutes'))
+        self.refresh_icon()
+        self.tell(self.tr('Notifications snoozed until {when}.').format(when=self._when(until)) if until else
+                  self.tr('Notifications are back on.'))
 
     # --- reminders -----------------------------------------------------------------------------------------
     def tick(self):
@@ -543,6 +579,10 @@ class Controller(QObject):
         lunch = bg.at_lunch(self.conn, day, self.ctx[0])
         self.actions['lunch'].setText(self.tr('Finish lunch break') if lunch else self.tr('Start lunch break'))
         self.actions['departure'].setEnabled(not lunch)
+        until = self.snoozed_until()
+        self.actions['resume'].setEnabled(until is not None)
+        self.snooze_menu.setTitle(self.tr('Snoozed until {when}').format(when=self._when(until)) if until else
+                                  self.tr('Snooze notifications'))
         self.refresh_icon()
 
     def refresh_icon(self):
@@ -550,7 +590,9 @@ class Controller(QObject):
         if lunch != self.lunch_shown:
             self.lunch_shown = lunch
             self.tray.setIcon(lunch_icon() if lunch else app_icon())
-            self.tray.setToolTip('cLockedIn — ' + self.tr('at lunch') if lunch else 'cLockedIn')
+        until = self.snoozed_until()
+        self.tray.setToolTip(' — '.join(['cLockedIn'] + ([self.tr('at lunch')] if lunch else []) + (
+            [self.tr('notifications snoozed until {when}').format(when=self._when(until))] if until else [])))
 
     def _recorded(self, text: str):
         self.tell(text)

@@ -370,6 +370,33 @@ def test_controller_daily_checks(controller, monkeypatch):
     assert len(shown) == 2
 
 
+def test_controller_snooze(controller, monkeypatch):
+    c, conn, clock, entries, quits = controller
+    shown = []
+    monkeypatch.setattr(c.tray, 'showMessage', lambda *a: shown.append(a[1]))
+    monkeypatch.setattr(c.tray, 'isVisible', lambda: True)
+    clock['now'] = at(16)
+    assert c._snooze_end(2) == at(18)
+    assert c._snooze_end('day') == at(0, 0, DAY + dt.timedelta(days=1))
+    assert c._snooze_end('week') == at(0, 0, dt.date(2026, 6, 22))  # next Monday
+    c.snooze(at(18, 30))
+    assert 'snoozed until 18:30' in shown[-1] and c.snoozed_until() == at(18, 30)
+    c._update_menu()
+    assert c.actions['resume'].isEnabled() and '18:30' in c.snooze_menu.title()
+    assert 'snoozed until 18:30' in c.tray.toolTip()
+    clock['now'] = at(18)
+    c.tick()  # the clock-out reminders are due: quiet
+    assert len(shown) == 1
+    clock['now'] = at(18, 30)  # snooze over: the latest one comes
+    c.tick()
+    assert c.pending == 'departure' and len(shown) == 2
+    c.snooze(at(20))
+    c.snooze(None)  # resumed early
+    assert c.snoozed_until() is None and shown[-1] == 'Notifications are back on.'
+    c._update_menu()
+    assert not c.actions['resume'].isEnabled() and c.snooze_menu.title() == 'Snooze notifications'
+
+
 def test_lunch_icon():
     from PySide6.QtWidgets import QApplication
     from clockedin.ui.tray import lunch_icon

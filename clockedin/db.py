@@ -211,6 +211,7 @@ DEFAULT_SETTINGS = {
     'reminders.long_day_hours': 10,
     'reminders.short_rest': True,  # fewer than ... hours between the last clock-out and the clock-in
     'reminders.rest_hours': 11,
+    'reminders.snoozed_until': None,  # 'YYYY-MM-DDTHH:MM' chosen from the tray menu
     'reminders.missing_at_start': True,  # list them in a window at start
     'reminders.missing_include_empty': False,  # also the days the user chose to leave empty
     'reminders.departure_on_quit': True,  # ask for today's departure on Quit if it is missing
