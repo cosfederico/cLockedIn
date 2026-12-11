@@ -38,7 +38,8 @@ week, holidays, office and folders; everything can be changed later. Uninstallin
 *Settings → Background → Check for new versions at start* it does so once a day by itself and shows a bar when a
 newer version is out. *Download and install* fetches the installer and updates in place (your data stays). Only
 GitHub's public releases API is contacted, with nothing but the app name and version. *File → About* shows the
-version, links and the changelog.
+version and links; when a newer version is found it also shows that version's release notes (*What's new* on the
+bar opens them too). After an update the installer opens the new version by itself.
 
 ## Build the installer
 

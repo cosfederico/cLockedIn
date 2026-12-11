@@ -511,3 +511,15 @@ def test_balance_is_red_above_and_blue_below(qapp):
     colors = {img.pixelColor(x, y).name() for x in range(300) for y in range(220)}
     assert {theme.color('chart_over').name(), theme.color('chart_a').name()} <= colors
     assert theme.color('chart_b').name() not in colors
+
+
+def test_about_shows_notes_only_for_a_newer_version(win, monkeypatch):
+    from clockedin import updates
+    from clockedin.ui.about import AboutDialog
+    d = AboutDialog(win)
+    d._checked(updates.Release('1.0.0', 'https://example.org', '- old', None), None)
+    assert d.notes.isHidden() and d.install_btn.isHidden() and 'latest' in d.status.text()
+    newer = updates.Release('99.0.0', 'https://example.org', '## 99.0.0\n- shiny\n## 1.0.0\n- old', 'x-setup.exe')
+    d = AboutDialog(win, release=newer)
+    assert not d.notes.isHidden() and not d.install_btn.isHidden()
+    assert 'shiny' in d.notes.toPlainText() and 'old' not in d.notes.toPlainText()

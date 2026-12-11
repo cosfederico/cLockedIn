@@ -117,14 +117,16 @@ class UpdateBar(QFrame):
         self.show()
 
     def whats_new(self):
-        QDesktopServices.openUrl(QUrl(self.release.url))
+        self.main.show_about(release=self.release)
 
     def install(self):
         download_and_install(self.main, self.release, self.main.request_quit)
 
 
 class AboutDialog(QDialog):
-    def __init__(self, main, parent=None):
+    """Version and links; once a newer version is found, its release notes and the button to install it."""
+
+    def __init__(self, main, parent=None, release: updates.Release | None = None):
         super().__init__(parent)
         from clockedin.ui.tray import draw_icon
         self.main = main
@@ -152,9 +154,8 @@ class AboutDialog(QDialog):
         links.setOpenExternalLinks(True)
         col.addWidget(links)
         head.addLayout(col, 1)
-        notes = QTextBrowser()
-        notes.setOpenExternalLinks(True)
-        notes.setMarkdown(updates.changelog() or self.tr('No changelog found.'))
+        self.notes = QTextBrowser()
+        self.notes.setOpenExternalLinks(True)
         self.status = QLabel()
         self.status.setWordWrap(True)
         self.check_btn = QPushButton(theme.icon('sync', 'text', 16), self.tr('Check for updates'))
@@ -172,16 +173,20 @@ class AboutDialog(QDialog):
         box.rejected.connect(self.reject)
         lay = QVBoxLayout(self)
         lay.addLayout(head)
-        whats_new = QLabel(self.tr("What's new"))
-        whats_new.setObjectName('H2')
-        lay.addWidget(whats_new)
-        lay.addWidget(notes, 1)
+        self.whats_new = QLabel()
+        self.whats_new.setObjectName('H2')
+        lay.addWidget(self.whats_new)
+        lay.addWidget(self.notes, 1)
         lay.addLayout(bottom)
         lay.addWidget(box)
+        self.whats_new.hide()  # only for a newer version: up to date, the page stays short
+        self.notes.hide()
         self.checker = UpdateChecker(self)
         self.checker.result.connect(self._checked)
         self.release = None
-        self.resize(640, 560)
+        self.setMinimumWidth(560)
+        if release is not None:
+            self._checked(release, None)
 
     def check(self):
         self.status.setText(self.tr('Checking…'))
@@ -198,4 +203,11 @@ class AboutDialog(QDialog):
             self.release = release
             self.status.setText(self.tr('cLockedIn {new} is available.').format(new=release.version))
             self.install_btn.show()
+            self.check_btn.hide()
+            self.whats_new.setText(self.tr("What's new in {new}").format(new=release.version))
+            self.notes.setMarkdown(updates.notes_for(release.notes, release.version) or
+                                   f'[{self.tr("See the release on GitHub")}]({release.url})')
+            self.whats_new.show()
+            self.notes.show()
+            self.resize(max(self.width(), 640), 560)
 

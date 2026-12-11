@@ -617,9 +617,10 @@ class MainWindow(QMainWindow):
         name = next((tr_home(t) for k, v, t, _ in SHEETS if (k, v) == (kind, variant)), kind)
         return f'{name} · {month_name(month)} {year}'
 
-    def show_about(self, check: bool = False):
+    def show_about(self, check: bool = False, release=None):
+        """release: a newer version already found (the update bar): its notes and the install button."""
         from clockedin.ui.about import AboutDialog
-        d = AboutDialog(self, parent=self)
+        d = AboutDialog(self, parent=self, release=release)
         if check:
             d.check()
         d.exec()
