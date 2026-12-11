@@ -21,6 +21,17 @@ is on [GitHub](https://github.com/cosfederico/cLockedIn/releases) with its Windo
   the last time you were seen there. *No, still working* makes the time since then remote; if you left after the
   schedule end, the overtime is remote from the schedule end. As an option, it also checks on remote days:
   reaching the office makes your hours *Office* from then on.
+- Only fresh, precise readings decide: a position known only from the internet connection (no Wi-Fi, or a VPN) is
+  refused, and a reading too imprecise to tell is checked again a few minutes later. *Did you clock out?* comes only
+  after two readings away in a row. In the half hour before the schedule end the check runs every 5 minutes.
+- Lunch: leaving the office around the lunch break asks *Out for lunch? Start the break at 12:55*; coming back asks
+  *Welcome back! End the lunch break at 13:52?*.
+- Business trips: with your home position set, being far from home and every office on a working day asks
+  *A business trip today?*. Yes turns the day into *Trasferta*, a new place and activity counted in the report.
+- Optionally the place shows the office's name: *Office · HQ*.
+- Readings are kept for their day only, then deleted.
+- *Test location* and *Use current position* run in the background, with a busy bar and a *Cancel* that stops at
+  once.
 
 ### Office and remote
 - *Place* always comes from your hours and can no longer be set on its own, so the two can't disagree: *Office*,
@@ -28,6 +39,10 @@ is on [GitHub](https://github.com/cosfederico/cLockedIn/releases) with its Windo
   out of date once: generate them again.
 - The month pages, the status line and the hours report (on screen, PDF, CSV and in the archive) count your office,
   remote and hybrid days. The year adds the monthly averages and a chart.
+
+### Meal vouchers
+- *Settings → You → Meal vouchers* counts the days that earn one: only days at the office, and/or at least so many
+  hours worked. The count is in the month pages, the status line and the hours report.
 
 ## 1.2.1 — 2026-12-11
 

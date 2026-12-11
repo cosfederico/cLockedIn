@@ -166,7 +166,9 @@ Ogni documento esce in Word e in PDF, e ogni versione viene conservata.
   entrata, uscita e pausa pranzo all'ora attuale.
 - **In sede o da remoto dalla posizione (facoltativo).** Quando timbri l'entrata l'app controlla dove sei e segna le
   tue ore *In sede* o *Remoto*. Mentre lavori in sede controlla di nuovo, e ti chiede se esci senza timbrare. Un
-  giorno con entrambi è *Ibrido*. Le sedi si scelgono sulla mappa. Il report delle ore conta ogni tipo di giorno.
+  giorno con entrambi è *Ibrido*; lontano da casa e da ogni sede, una trasferta. Anche la pausa pranzo si segna
+  dalla posizione. Le sedi si scelgono sulla mappa. Il report delle ore conta ogni tipo di giorno, e se vuoi i buoni
+  pasto.
 - **Importa quello che hai già.** Vecchi fogli ore da Word o Excel (qualsiasi impaginazione, con una mappatura delle
   colonne che confermi tu), registro chiamate Android ed esportazioni di Google Timeline. Il tempo importato resta
   una **proposta** finché non lo accetti.

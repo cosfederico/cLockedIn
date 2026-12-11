@@ -165,7 +165,8 @@ Every document comes out as Word and PDF, and every version is kept.
   and to lunch at the current time.
 - **Office or remote from your location (optional).** When you clock in, the app checks where you are and marks your
   hours *Office* or *Remote*. While you are clocked in at the office it checks again, and asks if you leave without
-  clocking out. A day with both is *Hybrid*. Set your offices on a map. The hours report counts each kind of day.
+  clocking out, or out for lunch. A day with both is *Hybrid*; far from home and every office, a business trip.
+  Set your offices on a map. The hours report counts each kind of day, and your meal vouchers if you want.
 - **Import what you already have.** Old timesheets from Word or Excel (any layout, with a column mapping you
   confirm), Android call logs and Google Timeline exports. Imported time is a **proposal** until you accept it.
 - **Chat analysis (optional).** Finds work done outside office hours in a WhatsApp or Teams export, with a provider

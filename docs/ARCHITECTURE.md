@@ -156,8 +156,8 @@ Settings → *Chat analysis*: provider, endpoint, model, API key, your names in 
 
 Optional and off by default (*Settings → Location*, and a step of the first-run wizard, where turning it on asks
 Windows for permission at once). The hours are the only source of truth for the place: each interval's activity is
-*office* or *remote*, and a day's Place (the LUOGO column) is *office* or *remote* when all its hours are, *hybrid*
-with both. It is never stored or edited on its own (the old `day.luogo` columns are dropped by the migration).
+*office*, *remote* or *trip*, and a day's Place (the LUOGO column) is *trasferta* with any trip hours, else *office*
+or *remote* when all its hours are, *hybrid* with both; optionally followed by the office's name (`segment.site`). It is never stored or edited on its own (the old `day.luogo` columns are dropped by the migration).
 
 With Windows location permission the app checks the position at clock-in: the app start with autofill, a clock-in
 from the tray or a notification, a clock-in time typed in the table or the day panel, the end of a lunch break, and
@@ -166,8 +166,14 @@ from the tray or a notification, a clock-in time typed in the table or the day p
 interval's activity asks first and marks it `'user'`: no later check overrides it. A failed check is a warning
 notification (once a day per error) and is retried by the periodic check.
 
-While clocked in at the office the position is checked again every 30 min (10 min after the schedule end). Away from
-every office: a notification asks *Did you clock out?* and nothing changes until you answer. *Yes* clocks out at the
+Readings are fresh (at most 30 s old) and carry Windows' accuracy: one from the internet connection only is refused;
+`location.verdict` counts it as at the office only with the whole uncertainty inside the radius, away only with it all
+outside, else it is checked again in 2 min. Readings (distance, accuracy, outcome) are kept for their day only.
+
+While clocked in at the office the position is checked again every 30 min (5 min in the half hour before the schedule
+end and around lunch, 10 min after the end). Away from every office twice in a row: a notification asks *Did you clock
+out?* (around the lunch break: *Out for lunch?*, then *Welcome back!* on return) and nothing changes until you
+answer. *Yes* clocks out at the
 last time seen at the office; *No, still working* makes the time since then remote (if you left after the schedule
 end, the overtime is remote from the schedule end). Optionally the check also runs on remote days: reaching an office
 makes the hours office from then on. Only the distance and the outcome are logged, never coordinates; the offices'
@@ -175,7 +181,11 @@ positions are the only coordinates saved. The page has a *Test location* button 
 location settings. An office's position comes from *Use current position*, typed coordinates, or a map: OpenStreetMap
 tiles drawn by Qt (no web engine) with Nominatim address search, only while the map window is open.
 
-The hours report counts office, remote and hybrid days per month, with the monthly averages.
+With a Home position, located far (default 50 km) from home and every office on a working day asks *A business
+trip today?*; yes turns the day's located remote hours into trip hours, and the day's later intervals inherit it.
+
+The hours report counts office, remote, hybrid and trip days per month, with the monthly averages; with
+`vouchers.enabled`, also the meal vouchers earned (office or hybrid days only, and/or a minimum of hours worked).
 
 | Module | What |
 |---|---|
