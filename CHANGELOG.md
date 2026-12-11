@@ -3,7 +3,7 @@
 Notable changes to cLockedIn, newest first. Versions follow [semantic versioning](https://semver.org). Each release
 is on [GitHub](https://github.com/cosfederico/cLockedIn/releases) with its Windows installer.
 
-## Unreleased
+## 1.1.1 — 2026-12-11
 
 - After an update from inside the app, the new version opens by itself when the installation ends.
 - About shows the release notes of the new version when one is available (also from *What's new* on the update

@@ -60,8 +60,8 @@ holiday data, translations, PDF rendering, the changelog entry for this version,
 3. Tag and publish, attaching the installer (its name must end in `-setup.exe` for the in-app updater). The app
    finds only a published release (not a draft or pre-release) of a public repository:
    ```
-   git tag v1.1.0 && git push origin main v1.1.0
-   gh release create v1.1.0 dist\cLockedIn-1.1.0-setup.exe --title "cLockedIn 1.1.0" --notes-file CHANGELOG.md
+   git tag v1.1.1 && git push origin main v1.1.1
+   gh release create v1.1.1 dist\cLockedIn-1.1.1-setup.exe --title "cLockedIn 1.1.1" --notes-file CHANGELOG.md
    ```
 
 ## Setup
