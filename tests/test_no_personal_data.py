@@ -9,6 +9,6 @@ def test_tracked_code_has_no_personal_values():
     if not personal:
         pytest.skip('no personal values configured')
     files = [*(ROOT / 'clockedin').rglob('*.py'), *(ROOT / 'tests').glob('*.py'), ROOT / 'README.md',
-             *(ROOT / 'docs').glob('*.md'), ROOT / 'pyproject.toml']
+             ROOT / 'README.it.md', *(ROOT / 'docs').glob('*.md'), ROOT / 'pyproject.toml']
     hits = [(p.relative_to(ROOT), word) for p in files for word in personal if word in p.read_text(encoding='utf-8')]
     assert hits == []
