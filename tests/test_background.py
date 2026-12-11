@@ -548,6 +548,8 @@ def test_left_the_office(ctx):
     assert bg.record_position(conn, at(18, 32, thu), 5000) == 'left'
     assert bg.still_working(conn, at(18, 31, thu), s) == '18:00'
     assert seg_rows(conn, thu)[-1] == ('18:00', None, 'remote', 'location')
+    days = {r[0][:10] for r in conn.execute("SELECT ts FROM event_log WHERE kind = 'geo'")}
+    assert days == {thu.isoformat()}  # earlier days' readings are gone
 
 
 def test_controller_locates(controller):

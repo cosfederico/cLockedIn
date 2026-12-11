@@ -362,6 +362,7 @@ class Controller(QObject):
     def startup(self, autostart_launch: bool):
         now = self.clock()
         bg.log(self.conn, 'launch', {'autostart': autostart_launch}, at=now)
+        bg.forget_positions(self.conn, now.date())
         self.apply_settings()
         self.ctx = self._ctx()
         if get_setting(self.conn, 'autofill.enabled'):

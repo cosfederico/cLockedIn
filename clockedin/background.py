@@ -322,6 +322,13 @@ def location_due(conn, now: dt.datetime, schedule: Schedule, last: dt.datetime |
     return 'periodic' if last is None or now - last >= dt.timedelta(minutes=max(1, every)) else None
 
 
+def forget_positions(conn, day: dt.date) -> None:
+    """Readings are needed only on their day (the last time seen at the office): older ones are deleted, so no
+    trail of distances builds up in the database."""
+    with transaction(conn):
+        conn.execute("DELETE FROM event_log WHERE kind = 'geo' AND ts < ?", (day.isoformat(),))
+
+
 def _last_near(conn, day: dt.date) -> bool | None:
     """The outcome of the day's latest decisive reading (None: none yet)."""
     row = conn.execute("SELECT json_extract(payload, '$.near') FROM event_log WHERE kind = 'geo' AND ts LIKE ? AND "
@@ -339,6 +346,7 @@ def record_position(conn, now: dt.datetime, distance_m: float, accuracy_m: float
     'arrived': clocked in remotely and at an office now (with `location.remote_days`): Office from now on."""
     from clockedin.location import verdict
     near = verdict(distance_m, accuracy_m, get_setting(conn, 'location.radius_m'))
+    forget_positions(conn, now.date())
     before = _last_near(conn, now.date())
     log(conn, 'geo', {'distance_m': round(distance_m), 'accuracy_m': round(accuracy_m), 'near': near}, at=now)
     if near is None:
