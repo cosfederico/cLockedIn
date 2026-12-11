@@ -218,7 +218,7 @@ dati e archivio restano.
 
 ## Novità
 
-Versione attuale: **1.2.0**. Il meglio:
+Versione attuale: **1.2.1**. Il meglio:
 
 - **Timbra entrata e uscita dall'area di notifica** (tasto destro), pausa pranzo compresa: l'icona mostra una tazza
   mentre mangi.

@@ -23,6 +23,31 @@ def ensure_defaults(conn) -> None:
         db.set_setting(conn, 'app.first_run', db.today(conn).isoformat())
 
 
+TEMP_LEFTOVERS = ('clockedin-lo-*', 'clockedin-agent-*', 'cLockedIn-*-setup.exe', 'cLockedIn-preview/*')
+
+
+def clean_temp(root: Path | None = None, max_age_h: float = 24, now: float | None = None) -> int:
+    """Delete what the app left in %TEMP% more than a day ago: LibreOffice profiles and chat-analysis folders of
+    conversions cut short, installers downloaded by updates, the preview cache and its drafts (all made again when
+    needed). Returns how many entries went; anything in use is skipped."""
+    import shutil
+    import tempfile
+    import time
+    root = Path(root or tempfile.gettempdir())
+    limit = (now or time.time()) - max_age_h * 3600
+    gone = 0
+    for pattern in TEMP_LEFTOVERS:
+        for p in root.glob(pattern):
+            try:
+                if p.stat().st_mtime >= limit:
+                    continue
+                shutil.rmtree(p) if p.is_dir() else p.unlink()
+                gone += 1
+            except OSError:
+                pass
+    return gone
+
+
 def instance_name(path: Path) -> str:
     """One running app per database file (and per Windows user, since local sockets are per session)."""
     return 'cLockedIn-' + hashlib.sha1(str(path.resolve()).lower().encode()).hexdigest()[:12]
@@ -94,6 +119,8 @@ def main(argv: list[str] | None = None) -> int:
     QLocalServer.removeServer(name)  # a stale socket left by a crash
     server = QLocalServer()
     server.listen(name)
+    import threading
+    threading.Thread(target=clean_temp, daemon=True).start()
 
     conn = db.connect(str(path))
     from clockedin.ui import theme, translator

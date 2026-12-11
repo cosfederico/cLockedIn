@@ -3,6 +3,12 @@
 Notable changes to cLockedIn, newest first. Versions follow [semantic versioning](https://semver.org). Each release
 is on [GitHub](https://github.com/cosfederico/cLockedIn/releases) with its Windows installer.
 
+## 1.2.1 — 2026-12-11
+
+- The app tidies up after itself in the Windows temporary folder: at each start it deletes what it left there more
+  than a day ago (installers downloaded by updates, the document preview cache, the LibreOffice profiles of PDF
+  conversions cut short).
+
 ## 1.2.0 — 2026-12-11
 
 Arrival and departure are now *clock in* and *clock out* across the app.

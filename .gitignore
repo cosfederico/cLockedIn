@@ -8,6 +8,7 @@ dist/
 # local agent tooling
 .claude/
 .archeus/
+.codex/
 # personal reference documents (local test fixtures, never committed)
 examples/
 # Word lock files
