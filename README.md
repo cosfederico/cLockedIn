@@ -202,20 +202,23 @@ Every document comes out as Word and PDF, and every version is kept.
 
 ### Updates
 
-The app checks GitHub for a new release at most once a day (you can turn this off in *Settings → Background*), or
+The app checks GitHub for a new release at most once a day (you can turn this off in *Settings → Notifications*), or
 when you choose *File → Check for updates*. *Download and install* updates in place and reopens the app; your data
 stays. *File → About* shows what is new in the version on offer. Uninstalling keeps your data and your archive.
 
 ## What's new
 
-Current release: **1.1.1**. Highlights of the 1.1 line:
+Current release: **1.2.0**. Highlights:
 
-- **Go to any day** from the month or week title, or with <kbd>Ctrl</kbd>+<kbd>G</kbd>.
-- **Autofill month** fills every working day without times from your schedule.
-- **Generate all** for a whole year, only new or changed documents or all of them.
-- **Hours report as PDF**, with hours above the contract in red and below it in blue.
-- **Tabs** cycle with <kbd>Ctrl</kbd>+<kbd>Tab</kbd> and can be dragged into any order.
-- **Updates** reopen the app when they finish, and *About* shows the new version's notes.
+- **Clock in and out from the tray** (right click), lunch break included: the icon shows a cup while you eat.
+- **Notifications with buttons**: *Clock in at 08:57* records it in one click; *Not today*, *Snooze*.
+- **Follows your computer**: the first unlock of the day suggests your clock-in; using it again after clocking out
+  asks if you are working extra hours.
+- **Month end**: reminders to generate and send the timesheets, and a notice if a sent one no longer matches.
+- **Settings → Notifications**: a switch and an interval for every reminder, and snooze from the tray.
+
+The 1.1 line added *Go to any day* (<kbd>Ctrl</kbd>+<kbd>G</kbd>), *Autofill month*, *Generate all* for a year, the
+hours report as PDF and updates that reopen the app.
 
 Full history: [CHANGELOG.md](CHANGELOG.md).
 
@@ -345,8 +348,8 @@ holiday data, translations, PDF rendering, the changelog entry for this version,
 3. Tag and publish, attaching the installer. Its name must end in `-setup.exe` for the in-app updater, and the
    app finds only a published release (not a draft or pre-release) of a public repository:
    ```
-   git tag v1.1.1 && git push origin main v1.1.1
-   gh release create v1.1.1 dist\cLockedIn-1.1.1-setup.exe --title "cLockedIn 1.1.1" --notes-file CHANGELOG.md
+   git tag v1.2.0 && git push origin main v1.2.0
+   gh release create v1.2.0 dist\cLockedIn-1.2.0-setup.exe --title "cLockedIn 1.2.0" --notes-file CHANGELOG.md
    ```
 </details>
 

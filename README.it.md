@@ -211,21 +211,26 @@ anche dopo, in *Impostazioni → Aspetto* (al riavvio).
 
 ### Aggiornamenti
 
-L'app cerca una nuova versione su GitHub al massimo una volta al giorno (si disattiva in *Impostazioni → In
-background*), o quando scegli *File → Cerca aggiornamenti*. *Scarica e installa* aggiorna sul posto e riapre l'app;
+L'app cerca una nuova versione su GitHub al massimo una volta al giorno (si disattiva in *Impostazioni →
+Notifiche*), o quando scegli *File → Cerca aggiornamenti*. *Scarica e installa* aggiorna sul posto e riapre l'app;
 i tuoi dati restano. *File → Informazioni su cLockedIn* mostra le novità della versione disponibile. Disinstallando,
 dati e archivio restano.
 
 ## Novità
 
-Versione attuale: **1.1.1**. Il meglio della serie 1.1:
+Versione attuale: **1.2.0**. Il meglio:
 
-- **Vai a qualsiasi giorno** dal titolo del mese o della settimana, o con <kbd>Ctrl</kbd>+<kbd>G</kbd>.
-- **Autocompila mese** riempie dal tuo orario ogni giorno lavorativo senza orari.
-- **Genera tutti** per un anno intero, solo i documenti nuovi o cambiati oppure tutti.
-- **Report ore in PDF**, con le ore sopra il contratto in rosso e quelle sotto in blu.
-- **Schede** che si scorrono con <kbd>Ctrl</kbd>+<kbd>Tab</kbd> e si trascinano nell'ordine che vuoi.
-- **Aggiornamenti** che riaprono l'app alla fine, e *Informazioni* mostra le note della nuova versione.
+- **Timbra entrata e uscita dall'area di notifica** (tasto destro), pausa pranzo compresa: l'icona mostra una tazza
+  mentre mangi.
+- **Notifiche con pulsanti**: *Timbra entrata alle 08:57* la registra con un clic; *Non oggi*, *Silenzia*.
+- **Segue il tuo computer**: il primo sblocco del giorno suggerisce l'entrata; se lo riusi dopo l'uscita ti chiede
+  se stai facendo straordinari.
+- **Fine mese**: promemoria per generare e inviare i fogli ore, e un avviso se uno inviato non corrisponde più.
+- **Impostazioni → Notifiche**: un interruttore e un intervallo per ogni promemoria, e silenzia dall'area di
+  notifica.
+
+La serie 1.1 ha aggiunto *Vai a qualsiasi giorno* (<kbd>Ctrl</kbd>+<kbd>G</kbd>), *Autocompila mese*, *Genera tutti*
+per un anno, il report ore in PDF e gli aggiornamenti che riaprono l'app.
 
 Storia completa (in inglese): [CHANGELOG.md](CHANGELOG.md).
 
