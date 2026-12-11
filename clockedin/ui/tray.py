@@ -92,6 +92,7 @@ class SessionWatcher(QAbstractNativeEventFilter):
     def __init__(self, window, callback):
         super().__init__()
         self.callback = callback
+        self.last = None  # Qt passes the same message through the filter twice
         try:  # session messages come only to a registered window; power messages come to every top-level window
             ctypes.windll.wtsapi32.WTSRegisterSessionNotification(int(window.winId()), 0)  # NOTIFY_FOR_THIS_SESSION
         except (AttributeError, OSError):
@@ -101,7 +102,9 @@ class SessionWatcher(QAbstractNativeEventFilter):
         if bytes(event_type) == b'windows_generic_MSG':
             msg = ctypes.wintypes.MSG.from_address(int(message))
             how = self.EVENTS.get((msg.message, msg.wParam))
-            if how:
+            seen = (msg.hWnd, msg.message, msg.wParam, msg.time)
+            if how and seen != self.last:
+                self.last = seen
                 QTimer.singleShot(0, lambda: self.callback(how))
         return False, 0
 
