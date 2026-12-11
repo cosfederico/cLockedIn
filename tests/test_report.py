@@ -38,9 +38,9 @@ def test_month_to_date_and_markdown():
     rows = year_report(conn, 2026, now=now)
     md = to_markdown(rows)
     assert md.splitlines()[0] == ('| Mese | Contratto | Lavorate | Permessi | Extra | Netto | Giorni in sede | '
-                                  'Giorni da remoto | Giorni ibridi |')
-    assert '| Giugno (al 03/06) | 24 | 22:30 | 4 | +2:30 | +2:30 | 1 | 1 | 1 |' in md
-    assert 'Media mensile: 1,0 giorni in sede, 1,0 da remoto, 1,0 ibridi' in md
+                                  'Giorni da remoto | Giorni ibridi | Giorni in trasferta |')
+    assert '| Giugno (al 03/06) | 24 | 22:30 | 4 | +2:30 | +2:30 | 1 | 1 | 1 | 0 |' in md
+    assert 'Media mensile: 1,0 giorni in sede, 1,0 da remoto, 1,0 ibridi, 0,0 in trasferta' in md
     assert '**Totale**' in md
 
 

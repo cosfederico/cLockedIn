@@ -23,10 +23,11 @@ from clockedin.model import fmt_hours
 from clockedin.ui.widgets import CountryBox, DateField, LocationCheck, PositionField, Switch, TimeEdit
 from clockedin.ui.translator import tr_error
 
-ACTIVITIES = {'office': N_('Office'), 'remote': N_('Remote'), 'phone_call': N_('Phone call'),
-              'in_person_meeting': N_('In-person meeting'), 'online_meeting': N_('Online meeting')}
-ACTIVITY_ICONS = {'office': 'work', 'remote': 'home', 'phone_call': 'phone', 'in_person_meeting': 'people',
-                  'online_meeting': 'video'}
+ACTIVITIES = {'office': N_('Office'), 'remote': N_('Remote'), 'trip': N_('Business trip'),
+              'phone_call': N_('Phone call'), 'in_person_meeting': N_('In-person meeting'),
+              'online_meeting': N_('Online meeting')}
+ACTIVITY_ICONS = {'office': 'work', 'remote': 'home', 'trip': 'plane', 'phone_call': 'phone',
+                  'in_person_meeting': 'people', 'online_meeting': 'video'}
 
 
 def time_field(conn, text: str = '') -> TimeEdit:
@@ -595,6 +596,21 @@ class SettingsDialog(QDialog):
         form.addRow(holder)
         text, radius = self._spin('location.radius_m', self.tr('At the office within'), low=50, high=5000, suffix=' m')
         form.addRow(text, self._left(radius))
+        form.addRow(self._check('location.show_site', self.tr("Show the office's name in Place"),
+                                self.tr('e.g. "Office · HQ" in the timesheet and the documents, when the location '
+                                        'found you there')))
+        head = QLabel(self.tr('Business trips'))
+        head.setObjectName('H2')
+        form.addRow(head)
+        home = get_setting(self.conn, 'location.home') or {}
+        self.home = PositionField(home.get('lat'), home.get('lon'))
+        self.home.setToolTip(self.tr('Saved on this computer only, like the offices'))
+        form.addRow(QLabel(self.tr('Home (optional)')))
+        form.addRow(self.home)
+        text, km = self._spin('location.trip_km', self.tr('Business trip beyond'), low=5, high=1000, suffix=' km')
+        km.setToolTip(self.tr('Farther than this from home and every office, on a working day, the app asks: '
+                              'business trip today?'))
+        form.addRow(text, self._left(km))
         head = QLabel(self.tr('While clocked in'))
         head.setObjectName('H2')
         form.addRow(head)
@@ -784,6 +800,8 @@ class SettingsDialog(QDialog):
                            ('app.language', self.app_language.currentData()),
                            ('doc.language', self.doc_language.currentData()),
                            ('location.offices', offices),
+                           ('location.home', dict(zip(('lat', 'lon'), self.home.value()))
+                            if self.home.value()[0] is not None else None),
                            *((k, box.isChecked()) for k, box in self.checks.items()),
                            *((k, box.value()) for k, box in self.spins.items()),
                            ('agent.provider', self.provider.currentData()),

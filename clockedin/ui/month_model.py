@@ -24,7 +24,8 @@ COLUMNS = [N_('Date'), N_('Morning in'), N_('Morning out'), N_('Afternoon in'), 
            N_('Hours'), N_('Leave'), N_('Place'), N_('Extra')]
 SLOT_COLS = {1: 'm_in', 2: 'm_out', 3: 'a_in', 4: 'a_out'}
 PLACE_COL = 9  # read only: the place is what the day's hours say (their activity, office or remote)
-PLACES = {'In sede': N_('Office'), 'Remoto': N_('Remote'), 'Ibrido': N_('Hybrid')}  # document value -> UI label
+PLACES = {'In sede': N_('Office'), 'Remoto': N_('Remote'), 'Ibrido': N_('Hybrid'),
+          'Trasferta': N_('Business trip')}  # document value -> UI label
 KIND_TEXT = {'ferie': N_('Holiday'), 'festivita': N_('Public holiday'), 'malattia': N_('Sick'), 'absence': N_('Absence'),
              'permesso_full': N_('Leave (full day)')}
 WEEKDAYS = [N_('Mon'), N_('Tue'), N_('Wed'), N_('Thu'), N_('Fri'), N_('Sat'), N_('Sun')]
@@ -140,7 +141,7 @@ class MonthModel(QAbstractTableModel):
         has_open = any(r['end'] is None for r in row.segments)
         texts[7] = fmt_hours(total(v.worked)) if v.worked else ''
         texts[8] = fmt_hours(v.permessi) if v.permessi else ''
-        texts[9] = tr(PLACES.get(v.luogo, '')) if v.luogo else ''
+        texts[9] = (tr(PLACES.get(v.luogo, '')) + (f' · {v.site}' if v.site else '')) if v.luogo else ''
         row.located = v.located
         if v.date < self.now and (v.worked or v.figures.contract) and v.figures.extra:  # today isn't over yet
             texts[10] = fmt_hours(v.figures.extra, signed=True)
@@ -239,4 +240,5 @@ class MonthModel(QAbstractTableModel):
         return (f"{tr('Contract')} {fmt_hours(r.contratto)} · {tr('Worked')} {fmt_hours(r.lavorate)} · "
                 f"{tr('Leave')} {fmt_hours(r.permessi)} · {tr('Extra')} {fmt_hours(r.extra, signed=True)} · "
                 f"{tr('Net')} {fmt_hours(r.netto, signed=True)} · {tr('Office days')} {r.office_days} · "
-                f"{tr('Remote days')} {r.remote_days} · {tr('Hybrid days')} {r.hybrid_days}{upto}")
+                f"{tr('Remote days')} {r.remote_days} · {tr('Hybrid days')} {r.hybrid_days}"
+                + (f" · {tr('Trip days')} {r.trip_days}" if r.trip_days else '') + upto)

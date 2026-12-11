@@ -126,8 +126,10 @@ def stats_row(row) -> QHBoxLayout:
                                       'good' if net > 0 else 'bad' if net < 0 else None),
                                      (str(row.office_days), tr('Office days'), None),
                                      (str(row.remote_days), tr('Remote days'), None),
-                                     (str(row.hybrid_days), tr('Hybrid days'), None)):
-            lay.addWidget(stat(value, caption, tone))
+                                     (str(row.hybrid_days), tr('Hybrid days'), None),
+                                     (str(row.trip_days), tr('Trip days'), None)):
+            if caption != tr('Trip days') or row.trip_days:  # trips are rare: shown only when there are some
+                lay.addWidget(stat(value, caption, tone))
     lay.addStretch()
     return lay
 
@@ -443,11 +445,12 @@ class HomePage(QWidget):
 
     @staticmethod
     def _place_stats(months: list) -> list[tuple[str, str]]:
-        """Monthly averages of the office, remote and hybrid days."""
-        avg = place_average([m.row for m in months]) or ('–',) * 3
+        """Monthly averages of the office, remote, hybrid and business-trip days (trips only if any)."""
+        avg = place_average([m.row for m in months]) or ('–',) * 4
         num = lambda x: QLocale().toString(x, 'f', 1) if x != '–' else x  # noqa: E731  (the system's decimal mark)
-        return [(num(a), caption) for a, caption in zip(avg, (tr('Office days per month'), tr('Remote days per month'),
-                                                              tr('Hybrid days per month')))]
+        out = [(num(a), caption) for a, caption in zip(avg, (tr('Office days per month'), tr('Remote days per month'),
+                                                             tr('Hybrid days per month'), tr('Trip days per month')))]
+        return out if any(m.row.trip_days for m in months) else out[:3]
 
     @staticmethod
     def _place_chart(months: list):
@@ -455,12 +458,16 @@ class HomePage(QWidget):
         chart = BarChart()
         chart.set_data([month_name(m.month)[:3] for m in months], [m.row.office_days for m in months],
                        stack=[([m.row.hybrid_days for m in months], 'place_hybrid'),
-                              ([m.row.remote_days for m in months], 'act_remote')],
+                              ([m.row.remote_days for m in months], 'act_remote'),
+                              ([m.row.trip_days for m in months], 'act_trip')],
                        colors=('act_office', 'act_office'), unit=1, fmt=lambda n, signed=False: str(n),
                        legend=[(tr('Office'), 'bar', 'act_office'), (tr('Hybrid'), 'bar', 'place_hybrid'),
-                               (tr('Remote'), 'bar', 'act_remote')],
+                               (tr('Remote'), 'bar', 'act_remote')]
+                       + ([(tr('Business trip'), 'bar', 'act_trip')] if any(m.row.trip_days for m in months) else []),
                        tips=[f'{month_name(m.month)}: {tr("Office")} {m.row.office_days} · {tr("Hybrid")} '
-                             f'{m.row.hybrid_days} · {tr("Remote")} {m.row.remote_days}' for m in months])
+                             f'{m.row.hybrid_days} · {tr("Remote")} {m.row.remote_days}'
+                             + (f' · {tr("Business trip")} {m.row.trip_days}' if m.row.trip_days else '')
+                             for m in months])
         return chart
 
     @staticmethod
@@ -475,12 +482,12 @@ class HomePage(QWidget):
 
     def _report_rows(self, months: list, total) -> tuple[list[str], list[list[str]]]:
         headers = [tr('Month'), tr('Contract'), tr('Worked'), tr('Leave'), tr('Extra'), tr('Balance'), tr('Office days'),
-                   tr('Remote days'), tr('Hybrid days')]
+                   tr('Remote days'), tr('Hybrid days'), tr('Trip days')]
         rows = [(month_name(m.month) + (f' ({tr("to")} {formats(self.conn).d_short(m.row.to_date)})'
                                         if m.row.to_date else ''), m.row) for m in months] + [(tr('Total'), total)]
         return headers, [[name, fmt_hours(r.contratto), fmt_hours(r.lavorate), fmt_hours(r.permessi),
                           fmt_hours(r.extra, signed=True), fmt_hours(r.netto, signed=True), str(r.office_days),
-                          str(r.remote_days), str(r.hybrid_days)] for name, r in rows]
+                          str(r.remote_days), str(r.hybrid_days), str(r.trip_days)] for name, r in rows]
 
     def _report_table(self, months: list, total) -> QTableWidget:
         headers, rows = self._report_rows(months, total)
@@ -525,13 +532,13 @@ class HomePage(QWidget):
         with open(path, 'w', newline='', encoding='utf-8-sig') as f:
             w = csv.writer(f, delimiter=';')
             w.writerow(['month', 'contract_min', 'worked_min', 'leave_min', 'extra_min', 'balance_min', 'office_days',
-                        'remote_days', 'hybrid_days'])
+                        'remote_days', 'hybrid_days', 'trip_days'])
             for m in months:
                 r = m.row
                 w.writerow([f'{year}-{m.month:02d}', r.contratto, r.lavorate, r.permessi, r.extra, r.netto,
-                            r.office_days, r.remote_days, r.hybrid_days])
+                            r.office_days, r.remote_days, r.hybrid_days, r.trip_days])
             w.writerow(['total', total.contratto, total.lavorate, total.permessi, total.extra, total.netto,
-                        total.office_days, total.remote_days, total.hybrid_days])
+                        total.office_days, total.remote_days, total.hybrid_days, total.trip_days])
 
     def _export_pdf(self, year: int, months: list, total):
         """The whole report (figures, charts and table) as a PDF, always in the light colours."""

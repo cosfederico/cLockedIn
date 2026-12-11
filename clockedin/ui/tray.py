@@ -289,6 +289,7 @@ class Controller(QObject):
         self.geo_errors: set = set()  # (day, error) already notified
         self.left_asked = None  # the running interval already asked about ('left the office?', 'out for lunch?')
         self.back_asked: dt.date | None = None  # 'back from lunch?' asked (once a day: one lunch break a day)
+        self.trip_asked: dt.date | None = None  # 'business trip today?' asked
         self.geo_recheck: dt.datetime | None = None  # check again then (a first reading away, or an imprecise one)
         self.position_found.connect(self._position_done)
         self.manage_autostart = manage_autostart
@@ -739,15 +740,20 @@ class Controller(QObject):
         if near is None:
             return
         now = self.clock()
-        what = bg.record_position(self.conn, now, near[1], result.accuracy, self.ctx[0])
+        home, far = get_setting(self.conn, 'location.home'), get_setting(self.conn, 'location.trip_km') * 1000
+        trip = (bool(home) and near[1] > far and bg.day_status(self.conn, now.date(), *self.ctx).workday
+                and location.distance_m(result.lat, result.lon, home['lat'], home['lon']) > far)
+        what = bg.record_position(self.conn, now, near[1], result.accuracy, self.ctx[0], office=near[0], trip=trip)
         if what in ('away', 'unsure'):
             self.geo_recheck = now + bg.RECHECK
         if what == 'unsure':
             self.geo_failed |= ids  # retried by the recheck, not at every tick
             self._location_error(self.tr('too imprecise here to tell Office from Remote: trying again in a few '
                                          'minutes'))
-        if what in ('located', 'arrived'):
+        if what in ('located', 'arrived', 'trip'):
             self.win.model.reload()
+        if what == 'trip':
+            self._business_trip(now.date())
         if what == 'left':
             self._left_office()
         if what == 'lunch':
@@ -783,6 +789,18 @@ class Controller(QObject):
                   lambda: self.quick_entry('departure'),
                   buttons=[(self.tr('Yes, I clocked out'), lambda: self.punch('departure', seen)),
                            (self.tr('No, still working'), self._still_working)])
+
+    def _business_trip(self, day: dt.date):
+        """Far from home and every office on a working day: a business trip? (asked once a day)"""
+        if self.trip_asked == day or not self._notifying():
+            return
+        self.trip_asked = day
+
+        def yes():
+            bg.mark_trip(self.conn, day)
+            self._recorded(self.tr('Today is a business trip.'))
+        self.show('trip', self.tr('You are far from home and the office. A business trip today?'), yes,
+                  buttons=[(self.tr('Yes, business trip'), yes), (self.tr('No, remote'), lambda: None)])
 
     def _out_for_lunch(self):
         """Away from the office around lunch, no break recorded: offer one from the last time seen there."""

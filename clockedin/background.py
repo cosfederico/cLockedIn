@@ -354,11 +354,13 @@ def _last_near(conn, day: dt.date) -> bool | None:
 
 
 def record_position(conn, now: dt.datetime, distance_m: float, accuracy_m: float = 0,
-                    schedule: Schedule | None = None) -> str | None:
-    """A position, `accuracy_m` its uncertainty; with `schedule`, lunch breaks are told apart from leaving. Logged as
-    distance and outcome only, never coordinates. Returns:
+                    schedule: Schedule | None = None, office: str | None = None, trip: bool = False) -> str | None:
+    """A position, `accuracy_m` its uncertainty, `distance_m` to the nearest office, named `office`; `trip`: far from
+    home and every office (see location.trip_km). With `schedule`, lunch breaks are told apart from leaving. Logged
+    as distance and outcome only, never coordinates. Returns:
     'unsure': too imprecise to tell (see location.verdict): nothing changes, the caller checks again soon;
-    'located': today's hours to locate become Office or Remote, marked as confirmed by location;
+    'located': today's hours to locate become Office (with the office's name) or Remote, confirmed by location;
+    'trip': located Remote, far from home and every office, no business trip today yet (the caller asks);
     'away': clocked in at the office, away for the first time: the caller checks again soon (one reading can be off);
     'left': away twice in a row (the caller asks whether you clocked out);
     'lunch': the same around the lunch break, no break recorded yet (the caller offers to start one);
@@ -373,10 +375,13 @@ def record_position(conn, now: dt.datetime, distance_m: float, accuracy_m: float
         return 'unsure'
     pending = to_locate(conn, now.date())
     if pending:
+        on_trip = trip and not near and conn.execute("SELECT 1 FROM segment WHERE date = ? AND activity = 'trip'",
+                                                     (now.date().isoformat(),)).fetchone() is not None
         with origin(conn, 'location'), transaction(conn):
             for r in pending:
-                update_segment(conn, r['id'], activity='office' if near else 'remote', place_source='location')
-        return 'located'
+                update_segment(conn, r['id'], activity='office' if near else 'trip' if on_trip else 'remote',
+                               place_source='location', site=office if near else None)
+        return 'trip' if trip and not near and not on_trip else 'located'
     seg = open_segment(conn, now.date())
     if seg is None:
         return 'back' if near and schedule and _out_to_lunch(conn, now.date(), schedule) else None
@@ -385,21 +390,28 @@ def record_position(conn, now: dt.datetime, distance_m: float, accuracy_m: float
             return 'away'
         return 'lunch' if schedule and _lunch_time(conn, now, schedule) else 'left'
     if seg['activity'] == 'remote' and near and get_setting(conn, 'location.remote_days'):
-        _split(conn, seg, hhmm(now.hour * 60 + now.minute), 'office')
+        _split(conn, seg, hhmm(now.hour * 60 + now.minute), 'office', office)
         return 'arrived'
     return None
 
 
-def _split(conn, seg, at: str, activity: str) -> None:
-    """The running interval stops at `at` and a new one with `activity` (confirmed by location) runs from there; all
-    of it changes if it started at or after `at`."""
+def _split(conn, seg, at: str, activity: str, site: str | None = None) -> None:
+    """The running interval stops at `at` and a new one with `activity` (confirmed by location, at office `site`)
+    runs from there; all of it changes if it started at or after `at`."""
     with origin(conn, 'location'), transaction(conn):
         if to_min(at) <= to_min(seg['start']):
-            update_segment(conn, seg['id'], activity=activity, place_source='location')
+            update_segment(conn, seg['id'], activity=activity, place_source='location', site=site)
             return
         update_segment(conn, seg['id'], end=at)
         add_segment(conn, dt.date.fromisoformat(seg['date']), at, None, activity, seg['source'], status=seg['status'],
-                    place_source='location')
+                    place_source='location', site=site)
+
+
+def mark_trip(conn, day: dt.date) -> int:
+    """A business trip: the day's remote hours confirmed by location become trip hours. Returns how many."""
+    with origin(conn, 'location'), transaction(conn):
+        return conn.execute("UPDATE segment SET activity = 'trip', updated_at = datetime('now') WHERE date = ? AND "
+                            "activity = 'remote' AND place_source = 'location'", (day.isoformat(),)).rowcount
 
 
 def still_working(conn, now: dt.datetime, schedule: Schedule) -> str | None:

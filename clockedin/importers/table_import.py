@@ -190,8 +190,11 @@ def minutes(v) -> int | None:
 
 
 def place(v) -> str | None:
-    """'In sede' / 'Remoto' from a place cell. A hybrid day reads as office: the file doesn't say which hours."""
+    """'In sede' / 'Remoto' / 'Trasferta' from a place cell. A hybrid day reads as office: the file doesn't say
+    which hours."""
     s = _norm(v)
+    if any(w in s for w in ('trasfert', 'trip', 'travel')):
+        return 'Trasferta'
     if any(w in s for w in OFFICE_WORDS):
         return 'In sede'
     if any(w in s for w in REMOTE_WORDS):

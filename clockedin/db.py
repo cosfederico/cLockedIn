@@ -5,6 +5,7 @@ from pathlib import Path
 import sqlite3
 import uuid
 from contextlib import contextmanager
+from typing import NamedTuple
 from zoneinfo import ZoneInfo
 
 from clockedin.model import to_min
@@ -163,6 +164,10 @@ MIGRATIONS = [
     UPDATE settings SET key = 'location.radius_m' WHERE key = 'office.geo_radius_m';
     DELETE FROM settings WHERE key IN ('office.lat', 'office.lon', 'office.label', 'geolocation.interval_min');
     """,
+    """
+    -- the office a location check found you at (its name), for office hours: shown with the place if chosen
+    ALTER TABLE segment ADD COLUMN site TEXT;
+    """,
 ]
 
 AUDITED = {'day': '{r}.date', 'segment': '{r}.id', 'day_schedule_override': "{r}.date || '|' || {r}.scope"}
@@ -246,6 +251,9 @@ DEFAULT_SETTINGS = {
     'location.every_min': 30,
     'location.overtime_every_min': 10,  # after the schedule end
     'location.remote_days': False,  # periodic checks on remote days too: reaching the office makes it Office
+    'location.show_site': False,  # the place shows the office's name: "In sede · HQ"
+    'location.home': None,  # {"lat", "lon"}: far from it and from every office = business trip (asked)
+    'location.trip_km': 50,
     'autofill.departure_from_location': False,  # autofilled departure = last time seen near the office
     # importers (plan §2.3)
     'office.timeline_radius_m': 200,  # a Timeline visit this close to an office counts as the office
@@ -404,25 +412,34 @@ def set_day(conn, date: dt.date, kind: str, *, permessi_min=0, note=None, sick_b
                      (date.isoformat(), kind, permessi_min, note, int(sick_but_worked)))
 
 
-OFFICE, REMOTE, HYBRID = 'In sede', 'Remoto', 'Ibrido'  # the day's place (document values)
+OFFICE, REMOTE, HYBRID, TRIP = 'In sede', 'Remoto', 'Ibrido', 'Trasferta'  # the day's place (document values)
+PLACE_ACTIVITIES = ('office', 'remote', 'trip')  # the activities that say where you worked
 
 
-def day_places(conn, first: dt.date, last: dt.date) -> dict[str, tuple[str, bool]]:
-    """date -> (place, confirmed by location) for days with office or remote hours. The place is never stored: it
-    is what the hours say. Office hours only: office; remote only: remote; both: hybrid."""
+class DayPlace(NamedTuple):
+    place: str
+    located: bool  # confirmed by location
+    site: str | None  # the offices' names, when known
+
+
+def day_places(conn, first: dt.date, last: dt.date) -> dict[str, DayPlace]:
+    """date -> DayPlace for days with office, remote or trip hours. The place is never stored: it is what the hours
+    say. Any business-trip hours: trip; else office only: office; remote only: remote; both: hybrid."""
     out = {}
     for r in conn.execute("SELECT date, max(activity = 'office') office, max(activity = 'remote') remote, "
-                          "max(place_source = 'location') located FROM segment WHERE date BETWEEN ? AND ? "
-                          "AND activity IN ('office', 'remote') AND status IN ('confirmed', 'autofill_pending') "
-                          'GROUP BY date', (first.isoformat(), last.isoformat())):
-        out[r['date']] = (HYBRID if r['office'] and r['remote'] else OFFICE if r['office'] else REMOTE,
-                          bool(r['located']))
+                          "max(activity = 'trip') trip, max(place_source = 'location') located, "
+                          "group_concat(DISTINCT CASE WHEN activity = 'office' THEN site END) sites "
+                          "FROM segment WHERE date BETWEEN ? AND ? AND activity IN ('office', 'remote', 'trip') "
+                          "AND status IN ('confirmed', 'autofill_pending') GROUP BY date",
+                          (first.isoformat(), last.isoformat())):
+        place = (TRIP if r['trip'] else HYBRID if r['office'] and r['remote'] else OFFICE if r['office'] else REMOTE)
+        out[r['date']] = DayPlace(place, bool(r['located']), r['sites'] and r['sites'].replace(',', ', '))
     return out
 
 
 def add_segment(conn, date: dt.date, start: str, end: str | None, activity: str, source: str, *,
                 status='confirmed', note=None, note_private=False, evidence=None, now: dt.date | None = None,
-                place_source: str | None = None) -> int:
+                place_source: str | None = None, site: str | None = None) -> int:
     """end=None records an open segment (arrival known, departure not yet). place_source: who chose office or
     remote ('location', 'user', None)."""
     to_min(start)
@@ -434,13 +451,13 @@ def add_segment(conn, date: dt.date, start: str, end: str | None, activity: str,
         raise ValueError(f'unknown status {status!r}')
     with transaction(conn):
         return conn.execute(
-            'INSERT INTO segment (date, start, "end", activity, note, note_private, source, status, evidence, place_source)'
-            ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            'INSERT INTO segment (date, start, "end", activity, note, note_private, source, status, evidence, place_source, site)'
+            ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             (date.isoformat(), start, end, activity, note, int(note_private), source, status,
-             evidence and json.dumps(evidence), place_source)).lastrowid
+             evidence and json.dumps(evidence), place_source, site)).lastrowid
 
 
-SEGMENT_FIELDS = ('start', 'end', 'activity', 'note', 'note_private', 'status', 'place_source')
+SEGMENT_FIELDS = ('start', 'end', 'activity', 'note', 'note_private', 'status', 'place_source', 'site')
 
 
 def update_segment(conn, segment_id: int, **fields) -> None:

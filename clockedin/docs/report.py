@@ -1,9 +1,10 @@
-"""Hours report: Mese | Contratto | Lavorate | Permessi | Extra | Netto (plan §6.5) | days in office | remote | hybrid."""
+"""Hours report: Mese | Contratto | Lavorate | Permessi | Extra | Netto (plan §6.5) | days: office, remote, hybrid,
+business trip."""
 import calendar as _cal
 import datetime as dt
 from dataclasses import dataclass
 
-from clockedin.db import HYBRID, OFFICE, REMOTE, day_places, today
+from clockedin.db import HYBRID, OFFICE, REMOTE, TRIP, day_places, today
 from clockedin.docs.labels import LABELS, labels
 from clockedin.fmt import Formats
 from clockedin.model import fmt_hours
@@ -24,6 +25,7 @@ class ReportRow:
     office_days: int = 0  # days worked at the office only
     remote_days: int = 0  # days worked remotely only
     hybrid_days: int = 0  # days with both
+    trip_days: int = 0  # days with business-trip hours
 
     @property
     def netto(self) -> int:
@@ -37,6 +39,7 @@ class ReportRow:
         self.office_days += other.office_days
         self.remote_days += other.remote_days
         self.hybrid_days += other.hybrid_days
+        self.trip_days += other.trip_days
 
 
 def month_row(conn, year: int, month: int, *, schedule: Schedule | None = None, calendar: Calendar | None = None,
@@ -66,18 +69,22 @@ def month_row(conn, year: int, month: int, *, schedule: Schedule | None = None, 
         f = day_figures(date, kind, segs.get(key, []), d['permessi_min'] if d else 0, schedule)
         row.add(ReportRow('', f.contract, f.worked, f.permessi, f.extra))
         date += dt.timedelta(days=1)
-    places = [place for place, _ in day_places(conn, first, last).values()]
-    row.office_days, row.remote_days, row.hybrid_days = (places.count(p) for p in (OFFICE, REMOTE, HYBRID))
+    places = [p.place for p in day_places(conn, first, last).values()]
+    row.office_days, row.remote_days, row.hybrid_days, row.trip_days = (places.count(p) for p in
+                                                                         (OFFICE, REMOTE, HYBRID, TRIP))
     return row
 
 
-def place_average(rows: list[ReportRow]) -> tuple[float, float, float] | None:
-    """Office, remote and hybrid days per month on average. Months of `rows` (no total) with any such day: months
-    never tracked, or all holiday, don't pull the average down."""
-    worked = [r for r in rows if r.office_days or r.remote_days or r.hybrid_days]
+PLACE_DAYS = ('office_days', 'remote_days', 'hybrid_days', 'trip_days')
+
+
+def place_average(rows: list[ReportRow]) -> tuple[float, ...] | None:
+    """Office, remote, hybrid and trip days per month on average. Months of `rows` (no total) with any such day:
+    months never tracked, or all holiday, don't pull the average down."""
+    worked = [r for r in rows if any(getattr(r, k) for k in PLACE_DAYS)]
     if not worked:
         return None
-    return tuple(sum(getattr(r, k) for r in worked) / len(worked) for k in ('office_days', 'remote_days', 'hybrid_days'))
+    return tuple(sum(getattr(r, k) for r in worked) / len(worked) for k in PLACE_DAYS)
 
 
 def year_report(conn, year: int, now: dt.date | None = None) -> list[ReportRow]:
@@ -95,7 +102,7 @@ def to_markdown(rows: list[ReportRow], f: Formats = Formats(), lab: dict = LABEL
         label = r.label + (f" ({lab['to_date']} {f.d_short(r.to_date)})" if r.to_date else '')
         return [label, fmt_hours(r.contratto), fmt_hours(r.lavorate), fmt_hours(r.permessi),
                 fmt_hours(r.extra, signed=True), fmt_hours(r.netto, signed=True), str(r.office_days),
-                str(r.remote_days), str(r.hybrid_days)]
+                str(r.remote_days), str(r.hybrid_days), str(r.trip_days)]
 
     head = lab['report_head']
     lines = ['| ' + ' | '.join(head) + ' |', '|' + '---|' * len(head)]
@@ -106,5 +113,5 @@ def to_markdown(rows: list[ReportRow], f: Formats = Formats(), lab: dict = LABEL
              for r in rows[:-1] if r.netto != r.extra]
     if avg := place_average(rows[:-1]):
         num = lambda x: f'{x:.1f}'.replace('.', lab['decimal'])  # noqa: E731
-        notes.append('- ' + lab['report_average'].format(office=num(avg[0]), remote=num(avg[1]), hybrid=num(avg[2])))
+        notes.append('- ' + lab['report_average'].format(**{k.split('_')[0]: num(a) for k, a in zip(PLACE_DAYS, avg)}))
     return '\n'.join(lines + ([''] + notes if notes else [])) + '\n'

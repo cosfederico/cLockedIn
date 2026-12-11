@@ -15,10 +15,13 @@ def old_db(path: str, version: int):
     return conn
 
 
+LOCATION = next(i for i, m in enumerate(db.MIGRATIONS) if 'location.offices' in m)  # the location settings one
+
+
 def test_location_settings_migration(tmp_path):
     """The one office of older releases becomes the first of the offices list; the place stays with the hours."""
     path = str(tmp_path / 'old.db')
-    conn = old_db(path, len(db.MIGRATIONS) - 1)
+    conn = old_db(path, LOCATION)
     conn.executemany('INSERT INTO settings VALUES (?, ?)', [
         ('office.lat', '45.5'), ('office.lon', '9.25'), ('office.label', '"HQ"'), ('geolocation.enabled', 'true'),
         ('office.geo_radius_m', '800'), ('geolocation.interval_min', '60')])
@@ -31,8 +34,8 @@ def test_location_settings_migration(tmp_path):
     assert conn.execute("SELECT count(*) FROM settings WHERE key LIKE 'office.%' OR key LIKE 'geolocation.%'"
                         ).fetchone()[0] == 0
     db.add_segment(conn, dt.date(2026, 8, 3), '09:00', '13:00', 'remote', 'manual', place_source='location')
-    assert db.day_places(conn, dt.date(2026, 8, 1), dt.date(2026, 8, 31)) == {'2026-08-03': ('Remoto', True)}
-    unset = old_db(str(tmp_path / 'unset.db'), len(db.MIGRATIONS) - 1)
+    assert db.day_places(conn, dt.date(2026, 8, 1), dt.date(2026, 8, 31)) == {'2026-08-03': ('Remoto', True, None)}
+    unset = old_db(str(tmp_path / 'unset.db'), LOCATION)
     unset.execute("INSERT INTO settings VALUES ('office.lat', 'null')")
     unset.commit()
     unset.close()

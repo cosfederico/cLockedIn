@@ -490,7 +490,7 @@ def test_location_at_clock_in(ctx):
     assert bg.location_due(conn, at(9, 31), s, at(9, 1), set()) == 'periodic'
     assert bg.record_position(conn, at(11), 100) == 'arrived'  # reached the office: Office from now on
     assert seg_rows(conn) == [('09:00', '11:00', 'remote', 'location'), ('11:00', None, 'office', 'location')]
-    assert db.day_places(conn, DAY, DAY) == {DAY.isoformat(): ('Ibrido', True)}  # remote and office hours
+    assert db.day_places(conn, DAY, DAY) == {DAY.isoformat(): ('Ibrido', True, None)}  # remote and office hours
     de.set_departure(conn, DAY, '18:00', s, DAY)
     assert bg.location_due(conn, at(18, 30), s, None, set()) is None  # clocked out
 
@@ -609,3 +609,26 @@ def test_lunch_from_location(ctx):
     assert bg.record_position(conn, at(13, 53), 30, schedule=s) == 'located'
     assert bg.record_position(conn, at(17, 40), 900, schedule=s) == 'away'
     assert bg.record_position(conn, at(17, 42), 900, schedule=s) == 'left'  # after lunch: leaving
+
+
+def test_office_name_and_business_trip(ctx):
+    from clockedin.docs import build_docx as b
+    conn, s, cal = ctx
+    locate_on(conn)
+    de.set_arrival(conn, DAY, '09:00', s, DAY)
+    bg.record_position(conn, at(9, 5), 50, office='HQ')
+    assert db.day_places(conn, DAY, DAY)[DAY.isoformat()].site == 'HQ'
+    view = lambda d: next(v for v in b.load_month(conn, 2026, 6, s, cal, DAY) if v.date == d)  # noqa: E731
+    assert view(DAY).place() == 'In sede'  # the name only if chosen
+    db.set_setting(conn, 'location.show_site', True)
+    assert view(DAY).place() == 'In sede · HQ'
+    thu = DAY + dt.timedelta(days=1)
+    de.set_arrival(conn, thu, '09:00', s, thu)
+    assert bg.record_position(conn, at(9, 5, thu), 200_000, trip=True) == 'trip'  # remote until you say so
+    assert seg_rows(conn, thu) == [('09:00', None, 'remote', 'location')]
+    assert bg.mark_trip(conn, thu) == 1
+    assert view(thu).place() == 'Trasferta'
+    bg.start_lunch(conn, thu, '13:00', s)
+    bg.finish_lunch(conn, thu, '14:00', s)  # the afternoon stays a business trip: nothing to check or ask
+    assert bg.record_position(conn, at(14, 5, thu), 200_000, trip=True) is None  # it is a trip already
+    assert [r[2] for r in seg_rows(conn, thu)] == ['trip', 'trip']

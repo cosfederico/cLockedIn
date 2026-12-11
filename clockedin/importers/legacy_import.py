@@ -125,5 +125,5 @@ def save(conn, prepared: Prepared, cutoff: dt.date) -> None:
             if d.segments or d.kind not in ('workday', 'weekend') or d.permessi_min:
                 drop_autofill(conn, d.date)  # the file is the real record of the day
             for s, e in d.segments:
-                db.add_segment(conn, d.date, s, e, 'office' if d.luogo == 'In sede' else 'remote', 'migration',
-                               now=cutoff)
+                db.add_segment(conn, d.date, s, e, {'In sede': 'office', 'Trasferta': 'trip'}.get(d.luogo, 'remote'),
+                               'migration', now=cutoff)

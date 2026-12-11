@@ -57,7 +57,7 @@ def lunch_window(schedule: Schedule, date: dt.date) -> tuple[int, int] | None:
 
 def _activity(conn, date: dt.date) -> str:
     """Activity of a new interval: where the day's latest one is (office or remote), else office."""
-    row = conn.execute("SELECT activity FROM segment WHERE date = ? AND activity IN ('office', 'remote') "
+    row = conn.execute("SELECT activity FROM segment WHERE date = ? AND activity IN ('office', 'remote', 'trip') "
                        "AND status != 'rejected' ORDER BY start DESC LIMIT 1", (date.isoformat(),)).fetchone()
     return row['activity'] if row else 'office'
 
@@ -284,7 +284,7 @@ def extra_preview(conn, date, start, end, schedule, calendar, exclude_id: int | 
 def edit_segment(conn, seg_id: int, start: str, end: str | None, activity: str, note: str, private: bool) -> None:
     """A new activity is the user's choice: no location check changes it afterwards."""
     row = conn.execute('SELECT activity FROM segment WHERE id = ?', (seg_id,)).fetchone()
-    moved = {'place_source': 'user'} if row and row['activity'] != activity else {}
+    moved = {'place_source': 'user', 'site': None} if row and row['activity'] != activity else {}
     _update(conn, seg_id, start=_t(start), end=_t(end) if end else None, activity=activity, note=note or None,
             note_private=int(private), **moved)
 
