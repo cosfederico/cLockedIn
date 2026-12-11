@@ -18,6 +18,10 @@ is on [GitHub](https://github.com/cosfederico/cLockedIn/releases) with its Windo
   when a sent timesheet no longer matches its month.
 - Once a day: proposals waiting for review ("3 proposals to review", opens the review); a long day (10 hours
   worked, adjustable); too little rest between the last clock-out and today's clock-in (under 11 hours).
+- Notifications have buttons: *Clock in at 08:57* / *Clock out at 18:05* record the time straight away,
+  *Not today*, *Snooze 1 h*, and *Generate*, *Review*, *Add extra hours*, *Show the days* where they fit. Clicking
+  the notification itself still opens its window. They are Windows notifications made by the app (nothing to
+  install); where Windows can't show them, the tray balloons are used as before.
 - Snooze notifications from the tray menu: for 1, 2 or 4 hours, for today or for this week. *Resume
   notifications* ends it early; the menu and the icon's tooltip say until when. What falls due meanwhile comes
   once the snooze is over.

@@ -277,6 +277,7 @@ class ReviewDialog(QDialog):
 class Controller(QObject):
     """Owns the tray, the timers and the quit/shutdown flow around the main window."""
     position_found = Signal(object)  # (lat, lon) or LocationUnavailable, emitted from a worker thread
+    toast_activated = Signal(str)  # argument of a clicked toast or toast button, emitted from a WinRT thread
 
     def __init__(self, app, conn, window, autostart_launch: bool = False, manage_autostart: bool = True,
                  clock=dt.datetime.now, position=location.current_position):
@@ -288,6 +289,20 @@ class Controller(QObject):
         self.reminders = bg.Reminders.from_settings(conn)
         self.pending: str | None = None  # kind of the last notification ...
         self.on_click = None  # ... and what clicking its balloon does
+        self.buttons: list = []  # ... and its buttons' actions (toasts)
+        self.serial = 0  # number of the last notification: clicks on an older one are ignored
+        self.toaster = None
+        if app.platformName() == 'windows':
+            try:
+                from clockedin.app import data_dir
+                from clockedin.ui import toasts
+                icon = data_dir() / 'notification-icon.png'
+                icon.parent.mkdir(parents=True, exist_ok=True)
+                draw_icon(256).save(str(icon))
+                self.toaster = toasts.Toaster(str(icon), self.toast_activated.emit)
+            except Exception:  # Windows without toasts or the WinRT packages: tray balloons, without buttons
+                self.toaster = None
+        self.toast_activated.connect(self._toast_activated)
         self.audit_seen = None  # last data change checked for sent timesheets
         app.setQuitOnLastWindowClosed(False)
         window.setWindowIcon(app_icon())
@@ -382,16 +397,45 @@ class Controller(QObject):
                 self.win.show_error(self.tr('Could not change the Windows startup setting: ') + tr_error(e))
 
     # --- notifications -------------------------------------------------------------------------------------
-    def show(self, kind: str, text: str, on_click=None, error: bool = False, direct: bool = False):
-        """A notification in the tray; clicking it runs `on_click`. Without a tray, `direct` ones run at once."""
-        self.pending, self.on_click = kind, on_click
-        if self.tray.isVisible():
+    def show(self, kind: str, text: str, on_click=None, error: bool = False, direct: bool = False, buttons=()):
+        """A notification: a Windows toast with `buttons` [(label, action)], else a tray balloon. Clicking it runs
+        `on_click`. With neither (no tray), `direct` ones run at once."""
+        self.pending, self.on_click, self.buttons = kind, on_click, [action for _, action in buttons]
+        self.serial += 1
+        shown = False
+        if self.toaster:
+            try:
+                self.toaster.show(text, f'{self.serial}:body', [(label, f'{self.serial}:{i}')
+                                                                for i, (label, _) in enumerate(buttons)])
+                shown = True
+            except Exception:
+                self.toaster = None
+        if not shown and self.tray.isVisible():
             icon = QSystemTrayIcon.Warning if error else app_icon()
             self.tray.showMessage('cLockedIn', text, icon, 30_000 if on_click else 8000)
-        elif direct and on_click:
+        elif not shown and direct and on_click:
             self._message_clicked()
         if on_click:
             bg.log(self.conn, 'notification', {'kind': kind}, at=self.clock())
+
+    def _toast_activated(self, argument: str):
+        serial, _, what = argument.partition(':')
+        if serial != str(self.serial):
+            return  # an older notification
+        if what == 'body':
+            return self._message_clicked()
+        if not what.isdigit() or int(what) >= len(self.buttons):
+            return
+        action = self.buttons[int(what)]
+        self.pending, self.on_click, self.buttons = None, None, []
+        action()
+
+    def _later(self):
+        return self.tr('Snooze 1 h'), lambda: self.snooze(self._snooze_end(1))
+
+    def _not_today(self):
+        self.reminders.not_today = self.clock().date()
+        self.tell(self.tr('No more reminders today.'))
 
     def tell(self, text: str, error: bool = False):
         """A notification that only reports what happened: clicking it opens nothing."""
@@ -455,7 +499,7 @@ class Controller(QObject):
             n = bg.proposals_count(self.conn)
             if n:
                 text = self.tr('1 proposal to review') if n == 1 else self.tr('{n} proposals to review').format(n=n)
-                return self.show('proposals', text, self._review)
+                return self.show('proposals', text, self._review, buttons=[(self.tr('Review'), self._review)])
         limit = get_setting(self.conn, 'reminders.long_day_hours') * 60
         if self._notifying('reminders.long_day') and ('long_day', day) not in fired \
                 and bg.worked_minutes(self.conn, now) >= limit:
@@ -477,24 +521,30 @@ class Controller(QObject):
         now = self.clock()
         day, fm = now.date(), formats(self.conn)
         if kind == 'arrival':
-            at = fm.t(bg.first_active_time(self.conn, day) or self._now()[1])
+            at = bg.first_active_time(self.conn, day) or self._now()[1]
             text = (self.tr('Good morning! Clock in at {time}?') if now.hour < 12 else
                     self.tr("You haven't clocked in yet. Clock in at {time}?"))
-            self.show(kind, text.format(time=at), lambda: self.quick_entry('arrival'), direct=True)
+            self.show(kind, text.format(time=fm.t(at)), lambda: self.quick_entry('arrival'), direct=True,
+                      buttons=[(self.tr('Clock in at {time}').format(time=fm.t(at)), lambda: self.punch('arrival', at)),
+                               (self.tr('Not today'), self._not_today), self._later()])
         elif kind == 'departure':
-            at = fm.t(bg.departure_time(self.conn, now))
-            self.show(kind, self.tr('Clock out at {time}?').format(time=at), lambda: self.quick_entry('departure'),
-                      direct=True)
+            at = bg.departure_time(self.conn, now)
+            clock_out = [(self.tr('Clock out at {time}').format(time=fm.t(at)), lambda: self.punch('departure', at))] \
+                if bg.day_status(self.conn, day, *self.ctx).has_arrival else []  # else its window asks for both
+            self.show(kind, self.tr('Clock out at {time}?').format(time=fm.t(at)), lambda: self.quick_entry('departure'),
+                      direct=True, buttons=clock_out + [(self.tr('Not today'), self._not_today), self._later()])
         elif kind in ('lunch', 'back'):
             since = hhmm(bg.day_status(self.conn, day, *self.ctx).lunch_from or 0)
             at = bg.first_active_time(self.conn, day, after=since) or self._now()[1]
             text = (self.tr('Still at lunch? Click to end the break at {time}.') if kind == 'lunch' else
                     self.tr('Welcome back! End the lunch break at {time}?'))
-            self.show(kind, text.format(time=fm.t(at)), lambda: self.toggle_lunch(at))
+            self.show(kind, text.format(time=fm.t(at)), lambda: self.toggle_lunch(at),
+                      buttons=[(self.tr('End the break at {time}').format(time=fm.t(at)), lambda: self.toggle_lunch(at))]
+                      + ([self._later()] if kind == 'lunch' else []))
         elif kind == 'extra':
             at = self._now()[1]
             self.show(kind, self.tr('Working again? Add extra hours from {time}.').format(time=fm.t(at)),
-                      lambda: self._add_extra(at))
+                      lambda: self._add_extra(at), buttons=[(self.tr('Add extra hours'), lambda: self._add_extra(at))])
 
     def on_active(self, how: str):
         """Windows was signed in to, unlocked or woken up: the computer is in use again."""
@@ -520,7 +570,8 @@ class Controller(QObject):
                 and (st.departure is not None or m >= st.end) and bg.last_workday_of_month(self.conn, day, *self.ctx)):
             fired.add(('month_end', day))
             return self.show('month_end', self.tr('{month} ends today. Generate the timesheets?').format(
-                month=month_name(day.month)), lambda: self._generate(day.year, day.month))
+                month=month_name(day.month)), lambda: self._generate(day.year, day.month),
+                buttons=[(self.tr('Generate'), lambda: self._generate(day.year, day.month))])
         if (self._notifying('reminders.unsent') and ('unsent', day) not in fired
                 and day.day <= get_setting(self.conn, 'reminders.unsent_until_day') and st.start is not None
                 and m >= st.start):
@@ -528,7 +579,8 @@ class Controller(QObject):
             month = bg.unsent_month(self.conn, day)
             if month:
                 return self.show('unsent', self.tr('{month} timesheets not sent yet.').format(
-                    month=month_name(month[1])), lambda: self._open_archive())
+                    month=month_name(month[1])), self._open_archive,
+                    buttons=[(self.tr('Open the archive'), self._open_archive)])
         changed = self.conn.execute('SELECT max(id) FROM audit').fetchone()[0]
         if self._notifying('reminders.changed_sent') and changed != self.audit_seen:
             self.audit_seen = changed
@@ -539,7 +591,8 @@ class Controller(QObject):
                 y, mo = docs[0]['year'], docs[0]['month']
                 self.show('changed_sent', self.tr('{month} {year} was already sent, but its times changed since. '
                                                   'Generate it again?').format(month=month_name(mo), year=y),
-                          lambda: self._generate(y, mo))
+                          lambda: self._generate(y, mo),
+                          buttons=[(self.tr('Generate again'), lambda: self._generate(y, mo))])
 
     def _generate(self, year: int, month: int):
         self.show_window()
@@ -602,9 +655,10 @@ class Controller(QObject):
         self.win.model.reload()
         self.refresh_icon()
 
-    def punch(self, kind: str):
-        """Clock in / out at the current time; a time already there is replaced only if confirmed."""
-        day, at = self._now()
+    def punch(self, kind: str, at: str | None = None):
+        """Clock in / out now (or at `at`); a time already there is replaced only if confirmed."""
+        day, now = self._now()
+        at = at or now
         fm = formats(self.conn)
         main = de.day_segments(self.conn, day, self.ctx[0]).main
         old = (main[0]['start'] if kind == 'arrival' else main[-1]['end']) if main else None
@@ -640,8 +694,9 @@ class Controller(QObject):
             return
         if not popup:
             if self._notifying('reminders.missing'):
-                self.show('missing', self.tr('{n} working days have missing times').format(n=len(missing)),
-                          lambda: self.check_missing(popup=True))
+                show_days = lambda: self.check_missing(popup=True)  # noqa: E731
+                self.show('missing', self.tr('{n} working days have missing times').format(n=len(missing)), show_days,
+                          buttons=[(self.tr('Show the days'), show_days)])
             return
         d = MissingDialog(self.conn, missing, self.win)
         d.exec()

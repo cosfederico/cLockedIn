@@ -397,6 +397,52 @@ def test_controller_snooze(controller, monkeypatch):
     assert not c.actions['resume'].isEnabled() and c.snooze_menu.title() == 'Snooze notifications'
 
 
+def test_toast_xml():
+    from clockedin.ui.toasts import Toaster
+    xml = Toaster.xml('Lunch & "rest" <ok>', '3:body', [('Clock in at 08:57', '3:0'), ("Not today's", '3:1')])
+    assert '<text>Lunch &amp; "rest" &lt;ok&gt;</text>' in xml and 'launch="3:body"' in xml and 'duration="long"' in xml
+    assert '<action content="Clock in at 08:57" arguments="3:0"/>' in xml and 'content="Not today\'s"' in xml
+    assert '<actions>' not in Toaster.xml('Done.', '4:body', []) and 'duration="short"' in Toaster.xml('x', 'b', [])
+
+
+def test_controller_toast_buttons(controller, monkeypatch):
+    c, conn, clock, entries, quits = controller
+    s = load_schedule(conn)
+    toasts = []
+
+    class FakeToaster:
+        def show(self, text, body, buttons):
+            toasts.append((text, body, buttons))
+    c.toaster = FakeToaster()
+    conn.execute('DELETE FROM segment')
+    c.reminders = bg.Reminders.from_settings(conn)
+    bg.log(conn, 'active', {'how': 'unlock'}, at=at(8, 57))
+    clock['now'] = at(9, 0)
+    c.tick()
+    text, body, buttons = toasts[-1]
+    assert text == 'Good morning! Clock in at 08:57?'
+    assert [label for label, _ in buttons] == ['Clock in at 08:57', 'Not today', 'Snooze 1 h']
+    c._toast_activated(body.replace('body', '0') + 'x')  # not a valid argument of this one: ignored
+    c._toast_activated(buttons[0][1])  # "Clock in at 08:57": recorded straight away, no window
+    assert [r['start'] for r in de.day_segments(conn, DAY, s).main] == ['08:57']
+    assert toasts[-1][0] == 'Clocked in at 08:57. Time to cLockIn.' and toasts[-1][2] == []
+    c._toast_activated(buttons[2][1])  # a button of an older notification: ignored
+    assert c.snoozed_until() is None
+    clock['now'] = at(17, 50)
+    c.tick()
+    text, body, buttons = toasts[-1]
+    assert [label for label, _ in buttons] == ['Clock out at 17:50', 'Not today', 'Snooze 1 h']
+    c._toast_activated(buttons[2][1])
+    assert c.snoozed_until() == at(18, 50)
+    c.snooze(None)
+    clock['now'] = at(18, 0)
+    c.tick()
+    c._toast_activated(toasts[-1][2][1][1])  # Not today
+    assert c.reminders.not_today == DAY and toasts[-1][0] == 'No more reminders today.'
+    c._toast_activated(toasts[-1][1])  # clicking the confirmation itself does nothing
+    assert entries == ['arrival']
+
+
 def test_lunch_icon():
     from PySide6.QtWidgets import QApplication
     from clockedin.ui.tray import lunch_icon
