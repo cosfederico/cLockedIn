@@ -208,7 +208,7 @@ stays. *File → About* shows what is new in the version on offer. Uninstalling 
 
 ## What's new
 
-Current release: **1.2.0**. Highlights:
+Current release: **1.2.1**. Highlights:
 
 - **Clock in and out from the tray** (right click), lunch break included: the icon shows a cup while you eat.
 - **Notifications with buttons**: *Clock in at 08:57* records it in one click; *Not today*, *Snooze*.
@@ -348,8 +348,8 @@ holiday data, translations, PDF rendering, the changelog entry for this version,
 3. Tag and publish, attaching the installer. Its name must end in `-setup.exe` for the in-app updater, and the
    app finds only a published release (not a draft or pre-release) of a public repository:
    ```
-   git tag v1.2.0 && git push origin main v1.2.0
-   gh release create v1.2.0 dist\cLockedIn-1.2.0-setup.exe --title "cLockedIn 1.2.0" --notes-file CHANGELOG.md
+   git tag v1.2.1 && git push origin main v1.2.1
+   gh release create v1.2.1 dist\cLockedIn-1.2.1-setup.exe --title "cLockedIn 1.2.1" --notes-file CHANGELOG.md
    ```
 </details>
 
