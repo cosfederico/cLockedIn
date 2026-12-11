@@ -20,7 +20,7 @@ from clockedin.importers import legacy_import as li
 from clockedin.fmt import DATE_FORMATS, Formats, formats
 from clockedin.i18n import APP_LANGUAGES
 from clockedin.model import fmt_hours
-from clockedin.ui.widgets import CountryBox, DateField, PositionField, TimeEdit
+from clockedin.ui.widgets import CountryBox, DateField, PositionField, Switch, TimeEdit
 from clockedin.ui.translator import tr_error
 
 ACTIVITIES = {'office': N_('Office'), 'remote': N_('Remote'), 'phone_call': N_('Phone call'),
@@ -434,7 +434,8 @@ class SettingsDialog(QDialog):
         self.page.addItems(list(PAGE_SIZES_CM))
         self.page.setCurrentText(get_setting(conn, 'doc.format.page_size'))
         form.addRow(self.tr('First name'), self.first)
-        form.addRow(self.tr('Surname (used in document names)'), self.surname)
+        self.surname.setToolTip(self.tr('Used in document names'))
+        form.addRow(self.tr('Surname'), self.surname)
         self.country = CountryBox(get_setting(conn, 'holidays.country'))
         form.addRow(self.tr('Public holidays'), self.country)
         self.office = PositionField(get_setting(conn, 'office.lat'), get_setting(conn, 'office.lon'))
@@ -465,19 +466,25 @@ class SettingsDialog(QDialog):
             self.theme.addItem(text, key)
         self.theme.setCurrentIndex(max(0, self.theme.findData(get_setting(conn, 'display.theme'))))
         look.addRow(self.tr('Theme'), self.theme)
-        look.addRow(self.tr('App language (after a restart)'), self.app_language)
-        look.addRow(self.tr('Date format (app and documents)'), self.date_format)
-        look.addRow(self.tr('Time format (app and documents)'), self.time_format)
+        self.app_language.setToolTip(self.tr('Applies after a restart'))
+        for box in (self.date_format, self.time_format):
+            box.setToolTip(self.tr('In the app and in the documents'))
+        look.addRow(self.tr('App language'), self.app_language)
+        look.addRow(self.tr('Date format'), self.date_format)
+        look.addRow(self.tr('Time format'), self.time_format)
         form = self.tab(self.tr('Background'), 'clock')
         self.checks = {}
-        for key, label in (('autostart', 'Start with Windows (in the tray)'),
-                           ('autofill.enabled', 'Autofill: arrival = first start of the day, departure = exit'),
-                           ('autofill.departure_on_shutdown', 'When Windows shuts down with today still open, '
-                                                              'record that time as the departure'),
-                           ('geolocation.enabled', 'Use my location to fill Place (office / remote); '
-                                                   'only the decision is kept, never the position'),
-                           ('autofill.departure_from_location', 'Autofill departure: last time I was near the office')):
-            form.addRow('', self._check(key, self.tr(label)))
+        for key, label, tip in (
+                ('autostart', 'Start with Windows', 'Starts in the tray when you sign in'),
+                ('autofill.enabled', 'Autofill times',
+                 'Arrival = first start of the day, departure = when you quit; marked for you to check'),
+                ('autofill.departure_on_shutdown', 'Departure at shutdown',
+                 'Windows shuts down with today still open: that time becomes the departure'),
+                ('geolocation.enabled', 'Place from location',
+                 'Office or remote, from your position; only the decision is kept, never the position'),
+                ('autofill.departure_from_location', 'Departure from location',
+                 'Autofilled departure = the last time you were near the office')):
+            form.addRow(self._check(key, self.tr(label), self.tr(tip)))
         self._notifications_tab()
         self._agent_tab()
         box = _buttons(self)
@@ -504,8 +511,9 @@ class SettingsDialog(QDialog):
         self.nav.setCurrentRow(0)
         return form
 
-    def _check(self, key: str, text: str) -> QCheckBox:
-        box = QCheckBox(text)
+    def _check(self, key: str, text: str, tip: str = '') -> Switch:
+        box = Switch(text)
+        box.setToolTip(tip)
         box.setChecked(bool(get_setting(self.conn, key)))
         self.checks[key] = box
         return box
@@ -523,36 +531,41 @@ class SettingsDialog(QDialog):
             self.spins[key] = box
             return text, box
 
-        master = self._check('reminders.enabled', self.tr('Show reminders in the Windows notification area'))
+        master = self._check('reminders.enabled', self.tr('Enable notifications'))
         form.addRow(master)
-        for key, text, spins in (
-                ('reminders.arrival', self.tr('Arrival: from the schedule start until it is set'),
+        for key, text, tip, spins in (
+                ('reminders.arrival', self.tr('Arrival'), self.tr('From the schedule start until it is set'),
                  [spin('reminders.arrival_every_min', self.tr('every'))]),
-                ('reminders.departure', self.tr('Departure: until it is set, even without an arrival'),
-                 [spin('reminders.evening_lead_min', self.tr('from before the end'), low=0),
+                ('reminders.departure', self.tr('Departure'), self.tr('Until it is set, even without an arrival'),
+                 [spin('reminders.evening_lead_min', self.tr('before the end'), low=0),
                   spin('reminders.evening_repeat_min', self.tr('then every'))]),
-                ('reminders.missing', self.tr('Past days with missing times'),
+                ('reminders.missing', self.tr('Missing times'), self.tr('Past working days with no times'),
                  [spin('reminders.missing_every_min', self.tr('every'))])):
             row = QWidget()
             lay = QHBoxLayout(row)
             lay.setContentsMargins(24, 0, 0, 0)
-            lay.addWidget(self._check(key, text))
+            switch = self._check(key, text, tip)
+            lay.addWidget(switch)
             lay.addStretch()
             for label, box in spins:
-                lay.addWidget(QLabel(label))
-                lay.addWidget(box)
+                for w in (QLabel(label), box):
+                    lay.addWidget(w)
+                    w.setEnabled(switch.isChecked())
+                    switch.toggled.connect(w.setEnabled)
             row.setEnabled(master.isChecked())
             master.toggled.connect(row.setEnabled)
             form.addRow(row)
-        head = QLabel(self.tr('Windows the app opens on its own'))
+        head = QLabel(self.tr('Popups'))
         head.setObjectName('H2')
         form.addRow(head)
-        for key, label in (('reminders.missing_at_start', 'At start, list the past days with missing times'),
-                           ('reminders.missing_include_empty', 'Also warn about the days I chose to leave empty'),
-                           ('autofill.review', 'At start, ask me to check autofilled times'),
-                           ('reminders.departure_on_quit', "When I quit, ask for today's departure if it is missing"),
-                           ('updates.check', 'Tell me when a new version is out (asks GitHub at start, once a day)')):
-            form.addRow(self._check(key, self.tr(label)))
+        for key, label, tip in (
+                ('reminders.missing_at_start', 'Missing times at start', 'Lists the past days with missing times'),
+                ('reminders.missing_include_empty', 'Include days left empty',
+                 'Also the days you chose to leave empty'),
+                ('autofill.review', 'Review autofilled times', 'At the next start'),
+                ('reminders.departure_on_quit', 'Ask for departure on quit', "If today's departure is missing"),
+                ('updates.check', 'Check for updates', 'Asks GitHub at start, once a day')):
+            form.addRow(self._check(key, self.tr(label), self.tr(tip)))
 
     def _agent_tab(self):
         from clockedin.agent import providers

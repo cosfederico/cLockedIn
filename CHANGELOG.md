@@ -5,6 +5,7 @@ is on [GitHub](https://github.com/cosfederico/cLockedIn/releases) with its Windo
 
 ## Unreleased
 
+- Settings use on/off switches and short labels; the details are in their tooltips.
 - Record times from the tray icon (right click): *Set arrival time* and *Set departure time* use the current time
   (one already set is replaced only if you confirm), *Start lunch break* / *Finish lunch break* close the morning
   and open the afternoon. Each one confirms with a notification, or tells you what went wrong. While you are at
@@ -16,7 +17,7 @@ is on [GitHub](https://github.com/cosfederico/cLockedIn/releases) with its Windo
 - The departure reminder comes even if the arrival was never set; its window then asks for both.
 - *Not today* is on the arrival reminder too, and stops all reminders for the day.
 - The reminder about past days with missing times comes every 30 minutes (was 10) and obeys the reminders switch.
-- Days you chose to leave empty can be reported again (*Also warn about the days I chose to leave empty*).
+- Days you chose to leave empty can be reported again (*Include days left empty*).
 - When Windows shuts down with today still open, that time is recorded as the departure even with autofill off
   (marked to check at the next start; switch in *Settings → Background*).
 
