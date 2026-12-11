@@ -338,6 +338,38 @@ def test_quick_entry_absent(ctx):
     assert d.choice == 'absent' and not bg.day_status(conn, DAY, s, cal).workday
 
 
+def test_long_day_and_rest(ctx):
+    conn, s, _ = ctx
+    yesterday = DAY - dt.timedelta(days=1)
+    de.add_extra(conn, yesterday, '09:00', '18:00', 'office', '', False, DAY)
+    de.add_extra(conn, yesterday, '21:00', '23:30', 'online_meeting', '', False, DAY)
+    de.set_arrival(conn, DAY, '08:00', s, DAY)
+    assert bg.rest_before(conn, DAY) == 8 * 60 + 30  # 23:30 -> 08:00
+    assert bg.rest_before(conn, yesterday) is None
+    assert bg.worked_minutes(conn, at(18, 30)) == 10 * 60 + 30  # still open: counted until now
+    de.set_departure(conn, DAY, '17:00', s, DAY)
+    assert bg.worked_minutes(conn, at(20)) == 8 * 60  # the schedule's lunch break was taken
+
+
+def test_controller_daily_checks(controller, monkeypatch):
+    c, conn, clock, entries, quits = controller
+    shown = []
+    monkeypatch.setattr(c.tray, 'showMessage', lambda *a: shown.append(a[1]))
+    monkeypatch.setattr(c.tray, 'isVisible', lambda: True)
+    conn.execute("INSERT INTO segment (date, start, \"end\", activity, source, status) "
+                 "VALUES ('2026-06-10', '20:00', '21:00', 'phone_call', 'calls', 'proposed')")
+    c.reminders.fired.discard(('proposals', DAY))  # checked at launch, when there were none
+    clock['now'] = at(10)
+    c.check_day(clock['now'], bg.day_status(conn, DAY, *c.ctx))
+    assert shown[-1] == '1 proposal to review' and c.pending == 'proposals'
+    db.set_setting(conn, 'reminders.long_day_hours', 1)
+    clock['now'] = at(10, 30)  # clocked in at 09:02
+    c.check_day(clock['now'], bg.day_status(conn, DAY, *c.ctx))
+    assert 'worked 1 h today' in shown[-1]
+    c.check_day(clock['now'], bg.day_status(conn, DAY, *c.ctx))  # once a day
+    assert len(shown) == 2
+
+
 def test_lunch_icon():
     from PySide6.QtWidgets import QApplication
     from clockedin.ui.tray import lunch_icon

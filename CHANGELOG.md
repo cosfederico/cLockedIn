@@ -16,6 +16,8 @@ is on [GitHub](https://github.com/cosfederico/cLockedIn/releases) with its Windo
 - Month end: on the last working day, after clocking out, a reminder to generate the timesheets; from the 1st,
   until a day you choose (the 5th), one a day while last month's timesheets are not marked as sent; and a notice
   when a sent timesheet no longer matches its month.
+- Once a day: proposals waiting for review ("3 proposals to review", opens the review); a long day (10 hours
+  worked, adjustable); too little rest between the last clock-out and today's clock-in (under 11 hours).
 - Long settings pages scroll.
 - Settings use on/off switches and short labels; the details are in their tooltips.
 - Record times from the tray icon (right click): *Clock in* and *Clock out* use the current time

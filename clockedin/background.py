@@ -10,8 +10,8 @@ from dataclasses import dataclass
 from clockedin import day_edit as de
 from clockedin.db import get_setting, origin, set_setting, transaction
 from clockedin.docs.build_docx import hhmm, schedule_intervals
-from clockedin.model import to_min
-from clockedin.rules import Calendar, Schedule, default_kind
+from clockedin.model import DAY, to_min
+from clockedin.rules import COUNTED_STATUSES, Calendar, Schedule, default_kind
 
 
 def log(conn, kind: str, payload: dict | None = None, at: dt.datetime | None = None) -> None:
@@ -143,6 +143,33 @@ def finish_lunch(conn, day: dt.date, at: str, schedule: Schedule) -> None:
         raise de.EditError('no lunch break in progress')
     de.set_cell(conn, day, 'a_in', at, schedule, day)
     set_setting(conn, 'tray.lunch_date', None)
+
+
+def _spans(conn, day: dt.date) -> list[tuple[int, int | None]]:
+    """Counted intervals of a day in minutes (end past midnight > 1440; None = still open)."""
+    out = []
+    for r in conn.execute(f'SELECT start, "end" FROM segment WHERE date = ? AND status IN {COUNTED_STATUSES}',
+                          (day.isoformat(),)):
+        s, e = to_min(r['start']), None if r['end'] is None else to_min(r['end'])
+        out.append((s, e + DAY if e is not None and e < s else e))
+    return out
+
+
+def worked_minutes(conn, now: dt.datetime) -> int:
+    """Time worked today so far, an open interval counted until now."""
+    m = now.hour * 60 + now.minute
+    return sum((max(s, m) if e is None else e) - s for s, e in _spans(conn, now.date()))
+
+
+def rest_before(conn, day: dt.date) -> int | None:
+    """Minutes between the previous day's last clock-out and this day's first clock-in."""
+    starts = [s for s, _ in _spans(conn, day)]
+    ends = [e for _, e in _spans(conn, day - dt.timedelta(days=1)) if e is not None]
+    return min(starts) + DAY - max(ends) if starts and ends else None
+
+
+def proposals_count(conn) -> int:
+    return conn.execute("SELECT count(*) FROM segment WHERE status = 'proposed'").fetchone()[0]
 
 
 def last_workday_of_month(conn, day: dt.date, schedule: Schedule, calendar: Calendar) -> bool:

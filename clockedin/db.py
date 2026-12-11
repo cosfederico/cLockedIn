@@ -206,6 +206,11 @@ DEFAULT_SETTINGS = {
     'reminders.unsent_until_day': 5,
     'reminders.changed_sent': True,  # a sent timesheet no longer matches its month
     'reminders.changed_sent_seen': [],  # documents already reported
+    'reminders.proposals': True,  # proposals from imports or chats waiting for review, once a day
+    'reminders.long_day': True,  # worked at least ... hours today
+    'reminders.long_day_hours': 10,
+    'reminders.short_rest': True,  # fewer than ... hours between the last clock-out and the clock-in
+    'reminders.rest_hours': 11,
     'reminders.missing_at_start': True,  # list them in a window at start
     'reminders.missing_include_empty': False,  # also the days the user chose to leave empty
     'reminders.departure_on_quit': True,  # ask for today's departure on Quit if it is missing

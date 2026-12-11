@@ -405,6 +405,34 @@ class Controller(QObject):
         if kind:
             self.remind(kind)
         self.check_months(now, st)
+        self.check_day(now, st)
+
+    def check_day(self, now: dt.datetime, st):
+        """Once a day: proposals waiting for review, a long day, too little rest since the last clock-out."""
+        from clockedin.model import fmt_hours
+        day, fired = now.date(), self.reminders.fired
+        if self._notifying('reminders.proposals') and ('proposals', day) not in fired:
+            fired.add(('proposals', day))
+            n = bg.proposals_count(self.conn)
+            if n:
+                text = self.tr('1 proposal to review') if n == 1 else self.tr('{n} proposals to review').format(n=n)
+                return self.show('proposals', text, self._review)
+        limit = get_setting(self.conn, 'reminders.long_day_hours') * 60
+        if self._notifying('reminders.long_day') and ('long_day', day) not in fired \
+                and bg.worked_minutes(self.conn, now) >= limit:
+            fired.add(('long_day', day))
+            return self.show('long_day', self.tr("You've worked {hours} h today. Time for a break?").format(
+                hours=fmt_hours(limit)))
+        if self._notifying('reminders.short_rest') and ('short_rest', day) not in fired and st.has_arrival:
+            fired.add(('short_rest', day))
+            rest, least = bg.rest_before(self.conn, day), get_setting(self.conn, 'reminders.rest_hours') * 60
+            if rest is not None and rest < least:
+                self.show('short_rest', self.tr('Only {rest} h of rest since your last clock-out (at least {least} h '
+                                                'is the rule).').format(rest=fmt_hours(rest), least=fmt_hours(least)))
+
+    def _review(self):
+        self.show_window()
+        self.win.review()
 
     def remind(self, kind: str):
         now = self.clock()

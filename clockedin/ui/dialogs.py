@@ -555,7 +555,14 @@ class SettingsDialog(QDialog):
                  self.tr("Last month's, from the 1st, once a day"),
                  [spin('reminders.unsent_until_day', self.tr('until day'), high=28, suffix='')]),
                 ('reminders.changed_sent', self.tr('Sent timesheets changed'),
-                 self.tr('Their month changed after you sent them'), [])):
+                 self.tr('Their month changed after you sent them'), []),
+                ('reminders.proposals', self.tr('Proposals to review'),
+                 self.tr('Found in imports or chats, once a day'), []),
+                ('reminders.long_day', self.tr('Long day'), self.tr('Worked this many hours today'),
+                 [spin('reminders.long_day_hours', self.tr('after'), high=24, suffix=' h')]),
+                ('reminders.short_rest', self.tr('Short rest'),
+                 self.tr('Between the last clock-out and the next clock-in'),
+                 [spin('reminders.rest_hours', self.tr('under'), high=24, suffix=' h')])):
             row = QWidget()
             lay = QHBoxLayout(row)
             lay.setContentsMargins(24, 0, 0, 0)
