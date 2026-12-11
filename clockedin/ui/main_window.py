@@ -862,9 +862,12 @@ class MainWindow(QMainWindow):
             keep = self.current_date()
             self.load(self.model.year, self.model.month, select=keep)
 
-    def add_extra(self):
-        d = self.current_date() or today(self.conn)
-        self._after(SegmentDialog(self.conn, self.model.schedule, self.model.calendar, d, parent=self).exec())
+    def add_extra(self, start: str | None = None):
+        """Extra hours on the selected day, or today from `start` (working again after clocking out)."""
+        d = today(self.conn) if start else self.current_date() or today(self.conn)
+        dialog = SegmentDialog(self.conn, self.model.schedule, self.model.calendar, d, parent=self)
+        dialog.start.set_value(start)
+        self._after(dialog.exec())
 
     def mark_absence(self):
         rng = self.selected_range() or (today(self.conn),) * 2

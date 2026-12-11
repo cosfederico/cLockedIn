@@ -49,6 +49,8 @@ Name: "{userdesktop}\cLockedIn"; Filename: "{app}\cLockedIn.exe"; Tasks: desktop
 [Registry]
 ; the app writes this value itself (Settings -> Start with Windows); remove it when uninstalling
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "cLockedIn"; Flags: uninsdeletevalue dontcreatekey
+; the app registers its name and icon for Windows notifications; remove them when uninstalling
+Root: HKCU; Subkey: "Software\Classes\AppUserModelId\cLockedIn"; Flags: uninsdeletekey dontcreatekey
 
 [Run]
 Filename: "{app}\cLockedIn.exe"; Description: "{cm:LaunchProgram,cLockedIn}"; Flags: nowait postinstall skipifsilent

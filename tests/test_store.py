@@ -105,7 +105,7 @@ def test_report_export_and_backup(conn, tmp_path):
 def test_export_gate_open_segment(conn):
     db.add_segment(conn, dt.date(2026, 7, 6), '09:00', None, 'office', 'manual', now=NOW)
     issues = store.export_issues(conn, 2026, 7, now=NOW)
-    assert '06/07: departure missing' in issues and not any(i.startswith('06/07: working') for i in issues)
+    assert '06/07: clock-out missing' in issues and not any(i.startswith('06/07: working') for i in issues)
 
 
 def test_delete_document(conn):

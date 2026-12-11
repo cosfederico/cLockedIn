@@ -1,10 +1,64 @@
-"""Input widgets: masked time field (__:__) and date field (__/__/____ + calendar button)."""
+"""Input widgets: masked time field (__:__), date field (__/__/____ + calendar button), on/off switch."""
 import datetime as dt
 import re
 
-from PySide6.QtCore import QDate, QSize, Qt, QTimer, Signal
-from PySide6.QtWidgets import (QCalendarWidget, QComboBox, QDateEdit, QDoubleSpinBox, QFrame, QHBoxLayout, QLabel,
-                               QLineEdit, QMenu, QPushButton, QToolButton, QWidget, QWidgetAction)
+from PySide6.QtCore import QDate, QPointF, QRectF, QSize, Qt, QTimer, Signal
+from PySide6.QtGui import QPainter, QPen
+from PySide6.QtWidgets import (QCalendarWidget, QCheckBox, QComboBox, QDateEdit, QDoubleSpinBox, QFrame, QHBoxLayout,
+                               QLabel, QLineEdit, QMenu, QPushButton, QToolButton, QWidget, QWidgetAction)
+
+
+class Switch(QCheckBox):
+    """An on/off switch, drawn like the Windows 11 toggle: accent colour when on. Still a QCheckBox
+    (isChecked, toggled, keyboard and accessibility work as usual)."""
+    W, H, GAP = 40, 20, 10
+
+    def sizeHint(self) -> QSize:
+        fm = self.fontMetrics()
+        return QSize(self.W + (self.GAP + fm.horizontalAdvance(self.text()) if self.text() else 0) + 2,
+                     max(self.H, fm.height()) + 4)
+
+    def minimumSizeHint(self) -> QSize:
+        return self.sizeHint()
+
+    def hitButton(self, pos) -> bool:
+        return self.rect().contains(pos)
+
+    def paintEvent(self, _event):
+        from clockedin.ui import theme
+        p = QPainter(self)
+        p.setRenderHint(QPainter.Antialiasing)
+        on, enabled = self.isChecked(), self.isEnabled()
+        track = QRectF(1.5, (self.height() - self.H) / 2 + 0.5, self.W - 3, self.H - 1)
+        radius = track.height() / 2
+        if on:
+            p.setPen(Qt.NoPen)
+            p.setBrush(theme.color('accent' if enabled else 'strong'))
+        else:
+            p.setPen(QPen(theme.color('muted' if enabled else 'strong'), 1))
+            p.setBrush(Qt.NoBrush)
+        p.drawRoundedRect(track, radius, radius)
+        knob = radius - (4 if on else 5) + (1 if self.underMouse() and enabled else 0)
+        x = track.right() - radius if on else track.left() + radius
+        p.setPen(Qt.NoPen)
+        p.setBrush(theme.color('accent_text') if on else theme.color('muted' if enabled else 'strong'))
+        p.drawEllipse(QPointF(x, track.center().y()), knob, knob)
+        if self.hasFocus() and self.focusPolicy() != Qt.NoFocus:
+            p.setPen(QPen(theme.color('text'), 1, Qt.DotLine))
+            p.setBrush(Qt.NoBrush)
+            p.drawRoundedRect(track.adjusted(-1.5, -1.5, 1.5, 1.5), radius + 1.5, radius + 1.5)
+        if self.text():
+            p.setPen(theme.color('text' if enabled else 'faint'))
+            p.drawText(QRectF(self.W + self.GAP, 0, self.width() - self.W - self.GAP, self.height()),
+                       Qt.AlignVCenter | Qt.AlignLeft, self.text())
+
+    def enterEvent(self, event):
+        self.update()
+        super().enterEvent(event)
+
+    def leaveEvent(self, event):
+        self.update()
+        super().leaveEvent(event)
 
 
 _TIME = re.compile(r'^\s*(\d{1,2})(?::?(\d{0,2}))?\s*([ap])?\.?\s*m?\.?\s*$', re.I)

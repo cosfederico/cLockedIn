@@ -85,7 +85,7 @@ def set_arrival(conn, date, text, schedule, now):
     if not main:
         _add(conn, date, t, None, _activity(conn, date), now)
     elif main[0]['end'] is not None and to_min(t) >= _closed(main[0])[1]:
-        raise EditError('the arrival must be before the end of the first interval')
+        raise EditError('the clock-in must be before the end of the first interval')
     else:
         _update(conn, main[0]['id'], start=t)
 
@@ -94,15 +94,15 @@ def set_departure(conn, date, text, schedule, now):
     t = _t(text)
     main = day_segments(conn, date, schedule).main
     if not main:
-        raise EditError('enter the arrival first')
+        raise EditError('clock in first')
     last = main[-1]
     s, e = to_min(last['start']), to_min(t)
     if e <= s:
-        raise EditError('the departure must be after the start of the last interval')
+        raise EditError('the clock-out must be after the start of the last interval')
     win = lunch_window(schedule, date)
     with transaction(conn):
-        if last['end'] is None and win and s < win[0] and e > win[1]:
-            # closing a live arrival: the schedule's lunch break is assumed taken (plan §2.2)
+        if last['end'] is None and len(main) == 1 and win and s < win[0] and e > win[1]:
+            # closing a live arrival with no break recorded: the schedule's lunch break is assumed taken (plan §2.2)
             _update(conn, last['id'], end=hhmm(win[0]))
             _add(conn, date, hhmm(win[1]), t, last['activity'], now)
         else:
@@ -113,7 +113,7 @@ def set_lunch(conn, date, start: str | None, minutes: int, schedule, now):
     """Lunch helper (plan §7.4): minutes=0 means skipped (one continuous interval)."""
     main = day_segments(conn, date, schedule).main
     if not main or any(r['end'] is None for r in main[:2]):
-        raise EditError('enter arrival and departure first')
+        raise EditError('clock in and out first')
     with transaction(conn):
         if not minutes:
             if len(main) >= 2:
@@ -131,7 +131,7 @@ def set_lunch(conn, date, start: str | None, minutes: int, schedule, now):
         else:
             (s, _), (_, e) = _closed(main[0]), _closed(main[1])
             if not s < lo < hi < e:
-                raise EditError('the lunch must fall between arrival and departure')
+                raise EditError('the lunch must fall between clock-in and clock-out')
             _update(conn, main[0]['id'], end=hhmm(lo))
             _update(conn, main[1]['id'], start=hhmm(hi))
 
@@ -157,13 +157,13 @@ def set_cell(conn, date, slot: str, text: str, schedule, now):
     if slot == 'm_out':  # lunch start
         if len(main) == 2:
             if not to_min(main[0]['start']) < t <= to_min(main[1]['start']):
-                raise EditError('the lunch start must be between arrival and the afternoon start')
+                raise EditError('the lunch start must be between clock-in and the afternoon start')
             return _update(conn, main[0]['id'], end=hhmm(t))
         if len(main) == 1 and main[0]['end'] is not None and _closed(main[0])[1] > t + (win[1] - win[0]):
             return set_lunch(conn, date, hhmm(t), win[1] - win[0], schedule, now)
         if len(main) == 1:
             return _update(conn, main[0]['id'], end=hhmm(t))
-        raise EditError('enter the arrival first')
+        raise EditError('clock in first')
     # a_in: lunch end / return
     if len(main) == 2:
         end = None if main[1]['end'] is None else _closed(main[1])[1]

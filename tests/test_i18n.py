@@ -32,7 +32,7 @@ def test_translator_installs():
     translator.install(app, 'it')
     try:
         assert QCoreApplication.translate('MonthModel', 'Holiday') == 'Ferie'
-        assert translator.tr_error(ValueError('enter the arrival first')) == "inserisci prima l'entrata"
+        assert translator.tr_error(ValueError('clock in first')) == "prima timbra l'entrata"
         assert translator.tr_error(ValueError('not in the table 12/03')) == 'not in the table 12/03'
     finally:
         app.removeTranslator(app._json_translator)

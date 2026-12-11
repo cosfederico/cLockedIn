@@ -4,9 +4,9 @@ from pathlib import Path
 
 from PySide6.QtCore import QDate, Qt, QUrl
 from PySide6.QtGui import QDesktopServices
-from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout,
+from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame,
                                QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
-                               QPlainTextEdit, QPushButton, QSpinBox, QStackedWidget, QTableWidget, QTableWidgetItem,
+                               QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QTableWidget, QTableWidgetItem,
                                QVBoxLayout, QWidget)
 
 from clockedin.i18n import N_
@@ -20,7 +20,7 @@ from clockedin.importers import legacy_import as li
 from clockedin.fmt import DATE_FORMATS, Formats, formats
 from clockedin.i18n import APP_LANGUAGES
 from clockedin.model import fmt_hours
-from clockedin.ui.widgets import CountryBox, DateField, PositionField, TimeEdit
+from clockedin.ui.widgets import CountryBox, DateField, PositionField, Switch, TimeEdit
 from clockedin.ui.translator import tr_error
 
 ACTIVITIES = {'office': N_('Office'), 'remote': N_('Remote'), 'phone_call': N_('Phone call'),
@@ -434,7 +434,8 @@ class SettingsDialog(QDialog):
         self.page.addItems(list(PAGE_SIZES_CM))
         self.page.setCurrentText(get_setting(conn, 'doc.format.page_size'))
         form.addRow(self.tr('First name'), self.first)
-        form.addRow(self.tr('Surname (used in document names)'), self.surname)
+        self.surname.setToolTip(self.tr('Used in document names'))
+        form.addRow(self.tr('Surname'), self.surname)
         self.country = CountryBox(get_setting(conn, 'holidays.country'))
         form.addRow(self.tr('Public holidays'), self.country)
         self.office = PositionField(get_setting(conn, 'office.lat'), get_setting(conn, 'office.lon'))
@@ -465,28 +466,31 @@ class SettingsDialog(QDialog):
             self.theme.addItem(text, key)
         self.theme.setCurrentIndex(max(0, self.theme.findData(get_setting(conn, 'display.theme'))))
         look.addRow(self.tr('Theme'), self.theme)
-        look.addRow(self.tr('App language (after a restart)'), self.app_language)
-        look.addRow(self.tr('Date format (app and documents)'), self.date_format)
-        look.addRow(self.tr('Time format (app and documents)'), self.time_format)
+        self.app_language.setToolTip(self.tr('Applies after a restart'))
+        for box in (self.date_format, self.time_format):
+            box.setToolTip(self.tr('In the app and in the documents'))
+        look.addRow(self.tr('App language'), self.app_language)
+        look.addRow(self.tr('Date format'), self.date_format)
+        look.addRow(self.tr('Time format'), self.time_format)
         form = self.tab(self.tr('Background'), 'clock')
         self.checks = {}
-        for key, label in (('autostart', 'Start with Windows (in the tray)'),
-                           ('reminders.enabled', 'Remind me to record arrival and departure'),
-                           ('autofill.enabled', 'Autofill: arrival = first start of the day, departure = exit / shutdown'),
-                           ('autofill.review', 'Ask me to check autofilled times at the next start'),
-                           ('geolocation.enabled', 'Use my location to fill Place (office / remote); '
-                                                   'only the decision is kept, never the position'),
-                           ('autofill.departure_from_location', 'Autofill departure: last time I was near the office'),
-                           ('updates.check', 'Check for new versions at start (asks GitHub, once a day)')):
-            box = QCheckBox(self.tr(label))
-            box.setChecked(bool(get_setting(conn, key)))
-            self.checks[key] = box
-            form.addRow('', box)
+        for key, label, tip in (
+                ('autostart', 'Start with Windows', 'Starts in the tray when you sign in'),
+                ('autofill.enabled', 'Autofill times',
+                 'Clock-in = first start of the day, clock-out = when you quit; marked for you to check'),
+                ('autofill.departure_on_shutdown', 'Clock out at shutdown',
+                 'Windows shuts down before you clock out: that time becomes the clock-out'),
+                ('geolocation.enabled', 'Place from location',
+                 'Office or remote, from your position; only the decision is kept, never the position'),
+                ('autofill.departure_from_location', 'Clock-out from location',
+                 'Autofilled clock-out = the last time you were near the office')):
+            form.addRow(self._check(key, self.tr(label), self.tr(tip)))
+        self._notifications_tab()
         self._agent_tab()
         box = _buttons(self)
         box.setContentsMargins(12, 0, 12, 0)
         outer.addWidget(box)
-        self.resize(860, 520)
+        self.resize(860, 620)
 
     def tab(self, title: str, icon: str) -> QFormLayout:
         """A category: an entry in the list on the left, a form on the right."""
@@ -502,10 +506,99 @@ class SettingsDialog(QDialog):
         form.setLabelAlignment(Qt.AlignLeft)
         outer.addLayout(form)
         outer.addStretch()
-        self.pages.addWidget(page)
+        scroll = QScrollArea()  # a long page scrolls instead of growing the dialog
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setWidget(page)
+        self.pages.addWidget(scroll)
         QListWidgetItem(theme.icon(icon, 'muted', 20), title, self.nav)
         self.nav.setCurrentRow(0)
         return form
+
+    def _check(self, key: str, text: str, tip: str = '') -> Switch:
+        box = Switch(text)
+        box.setToolTip(tip)
+        box.setChecked(bool(get_setting(self.conn, key)))
+        self.checks[key] = box
+        return box
+
+    def _notifications_tab(self):
+        """Every reminder and every window the app opens on its own."""
+        form = self.tab(self.tr('Notifications'), 'bell')
+        self.spins = {}
+
+        def spin(key, text, low=1, high=240, suffix=' min'):
+            box = QSpinBox()
+            box.setRange(low, high)
+            box.setSuffix(suffix)
+            box.setValue(get_setting(self.conn, key))
+            self.spins[key] = box
+            return text, box
+
+        master = self._check('reminders.enabled', self.tr('Enable notifications'))
+        form.addRow(master)
+        for key, text, tip, spins in (
+                ('reminders.arrival', self.tr('Clock-in'), self.tr('From the schedule start until you clock in'),
+                 [spin('reminders.arrival_every_min', self.tr('every'))]),
+                ('reminders.departure', self.tr('Clock-out'), self.tr('Until you clock out, even without a clock-in'),
+                 [spin('reminders.evening_lead_min', self.tr('before the end'), low=0),
+                  spin('reminders.evening_repeat_min', self.tr('then every'))]),
+                ('reminders.missing', self.tr('Missing times'), self.tr('Past working days with no times'),
+                 [spin('reminders.missing_every_min', self.tr('every'))]),
+                ('reminders.lunch', self.tr('Lunch break'),
+                 self.tr('Started from the tray: when it runs long, and when you are back at the computer'), []),
+                ('reminders.extra', self.tr('Working after clocking out'),
+                 self.tr('The computer is in use again: add extra hours'), []),
+                ('reminders.month_end', self.tr('Month end'),
+                 self.tr('On the last working day, after clocking out: generate the timesheets'), []),
+                ('reminders.unsent', self.tr('Timesheets not sent'),
+                 self.tr("Last month's, from the 1st, once a day"),
+                 [spin('reminders.unsent_until_day', self.tr('until day'), high=28, suffix='')]),
+                ('reminders.changed_sent', self.tr('Sent timesheets changed'),
+                 self.tr('Their month changed after you sent them'), []),
+                ('reminders.proposals', self.tr('Proposals to review'),
+                 self.tr('Found in imports or chats, once a day'), []),
+                ('reminders.long_day', self.tr('Long day'), self.tr('Worked this many hours today'),
+                 [spin('reminders.long_day_hours', self.tr('after'), high=24, suffix=' h')]),
+                ('reminders.short_rest', self.tr('Short rest'),
+                 self.tr('Between the last clock-out and the next clock-in'),
+                 [spin('reminders.rest_hours', self.tr('under'), high=24, suffix=' h')])):
+            row = QWidget()
+            lay = QHBoxLayout(row)
+            lay.setContentsMargins(24, 0, 0, 0)
+            switch = self._check(key, text, tip)
+            lay.addWidget(switch)
+            lay.addStretch()
+            for label, box in spins:
+                for w in (QLabel(label), box):
+                    lay.addWidget(w)
+                    w.setEnabled(switch.isChecked())
+                    switch.toggled.connect(w.setEnabled)
+            row.setEnabled(master.isChecked())
+            master.toggled.connect(row.setEnabled)
+            form.addRow(row)
+        row = QWidget()
+        lay = QHBoxLayout(row)
+        lay.setContentsMargins(24, 0, 0, 0)
+        label, box = spin('reminders.overtime_min', self.tr('Overtime threshold'))
+        row.setToolTip(self.tr('How long past the lunch break or after clocking out before a reminder'))
+        lay.addWidget(QLabel(label))
+        lay.addStretch()
+        lay.addWidget(box)
+        row.setEnabled(master.isChecked())
+        master.toggled.connect(row.setEnabled)
+        form.addRow(row)
+        head = QLabel(self.tr('Popups'))
+        head.setObjectName('H2')
+        form.addRow(head)
+        for key, label, tip in (
+                ('reminders.missing_at_start', 'Missing times at start', 'Lists the past days with missing times'),
+                ('reminders.missing_include_empty', 'Include days left empty',
+                 'Also the days you chose to leave empty'),
+                ('autofill.review', 'Review autofilled times', 'At the next start'),
+                ('reminders.departure_on_quit', 'Ask to clock out on quit', "If you haven't clocked out today"),
+                ('updates.check', 'Check for updates', 'Asks GitHub at start, once a day')):
+            form.addRow(self._check(key, self.tr(label), self.tr(tip)))
 
     def _agent_tab(self):
         from clockedin.agent import providers
@@ -566,6 +659,7 @@ class SettingsDialog(QDialog):
                            ('doc.language', self.doc_language.currentData()),
                            ('office.lat', office[0]), ('office.lon', office[1]),
                            *((k, box.isChecked()) for k, box in self.checks.items()),
+                           *((k, box.value()) for k, box in self.spins.items()),
                            ('agent.provider', self.provider.currentData()),
                            ('agent.base_url', self.base_url.text().strip()), ('agent.model', self.model.text().strip()),
                            ('agent.parallel', self.parallel.value()),

@@ -25,25 +25,33 @@ def status(**k):
     return bg.DayStatus(**{'workday': True, 'has_arrival': False, 'open': False, 'start': 540, 'end': 1080, **k})
 
 
+def fired(r, st, start, end):
+    return [(t, k) for t in range(start, end) if (k := r.due(at(t // 60, t % 60), st))]
+
+
 def test_morning_reminders():
-    r = bg.Reminders()
     st = status()
-    fired = [t for t in range(8 * 60 + 50, 10 * 60 + 30) if r.due(at(t // 60, t % 60), st)]
-    assert fired == [540, 555, 570, 585, 600]  # 09:00, 09:15, 09:30, 09:45, 10:00
+    got = fired(bg.Reminders(), st, 8 * 60 + 50, 19 * 60)
+    assert [t for t, k in got if k == 'arrival'] == list(range(540, 1070, 10))  # every 10 min until 17:50 ...
+    assert [t for t, k in got if k == 'departure'] == [1070, 1080, 1095, 1110, 1125]  # ... then the departure
     assert bg.Reminders().due(at(9, 40), st) == 'arrival'  # started late: one reminder, not a burst
     assert bg.Reminders().due(at(9, 40), status(has_arrival=True)) is None
     assert bg.Reminders().due(at(9, 0), status(workday=False)) is None
+    no_departure = fired(bg.Reminders(departure=False), st, 9 * 60, 24 * 60)
+    assert no_departure[-1] == (1430, 'arrival')  # the whole day
+    assert fired(bg.Reminders(arrival=False, departure=False), st, 0, 24 * 60) == []
 
 
 def test_evening_reminders():
     r = bg.Reminders()
     st = status(has_arrival=True, open=True)
-    fired = [t for t in range(17 * 60 + 40, 19 * 60) if r.due(at(t // 60, t % 60), st)]
-    assert fired == [1070, 1080, 1095, 1110, 1125]  # 17:50, 18:00, then every 15 min
+    assert fired(r, st, 17 * 60 + 40, 19 * 60) == [(t, 'departure') for t in (1070, 1080, 1095, 1110, 1125)]
     r = bg.Reminders()
     r.not_today = DAY
-    assert r.due(at(18), st) is None
+    assert r.due(at(18), st) is None and r.due(at(10), status()) is None  # nothing more today
     assert bg.Reminders().due(at(18), status(has_arrival=True, open=False)) is None
+    r = bg.Reminders(evening_lead=0, evening_repeat=30)
+    assert [t for t, _ in fired(r, st, 17 * 60, 19 * 60 + 1)] == [1080, 1110, 1140]
 
 
 @pytest.fixture
@@ -64,6 +72,9 @@ def test_missing_entries(ctx):
     assert bg.missing_entries(conn, s, cal, DAY) == [(dt.date(2026, 6, 3), 'times'), (dt.date(2026, 6, 4), 'departure')]
     bg.leave_empty(conn, [dt.date(2026, 6, 3)])
     assert bg.missing_entries(conn, s, cal, DAY) == [(dt.date(2026, 6, 4), 'departure')]
+    db.set_setting(conn, 'reminders.missing_include_empty', True)  # warn about them again
+    assert len(bg.missing_entries(conn, s, cal, DAY)) == 2
+    db.set_setting(conn, 'reminders.missing_include_empty', False)
     db.set_setting(conn, 'app.first_run', '2026-06-10')  # never before the first launch
     assert bg.missing_entries(conn, s, cal, DAY) == []
 
@@ -86,12 +97,14 @@ def test_live_autofill_and_review(ctx):
 def test_shutdown(ctx):
     conn, s, _ = ctx
     de.set_arrival(conn, DAY, '09:00', s, DAY)
-    bg.on_shutdown(conn, at(18, 40), s)  # autofill off: only logged, the next launch reports the day
+    db.set_setting(conn, 'autofill.departure_on_shutdown', False)
+    bg.on_shutdown(conn, at(18, 40), s)  # switched off: only logged, the next launch reports the day
     assert bg.last_event_time(conn, 'shutdown', DAY) == '18:40'
     assert de.day_segments(conn, DAY, s).main[-1]['end'] is None
-    db.set_setting(conn, 'autofill.enabled', True)
+    db.set_setting(conn, 'autofill.departure_on_shutdown', True)  # the default, even with autofill off
     bg.on_shutdown(conn, at(18, 45), s)
     assert [r['end'] for r in de.day_segments(conn, DAY, s).main] == ['13:00', '18:45']
+    assert len(bg.pending_autofill(conn)) == 2  # to check at the next start
 
 
 @pytest.mark.skipif(sys.platform != 'win32', reason='Windows registry')
@@ -154,6 +167,287 @@ def test_controller_reminder_and_quit(controller):
     c.quit()  # departure already set: no prompt
     assert entries == ['arrival', 'departure'] and quits == [1]
     assert bg.first_event_time(conn, 'exit', DAY) == '17:50'
+
+
+def test_controller_departure_without_arrival(controller, monkeypatch):
+    c, conn, clock, entries, quits = controller
+    s = load_schedule(conn)
+    conn.execute('DELETE FROM segment')  # the arrival was never recorded
+    shown = []
+    monkeypatch.setattr(c.tray, 'showMessage', lambda *a: shown.append(a[1]))
+    monkeypatch.setattr(c.tray, 'isVisible', lambda: True)
+    clock['now'] = at(17, 50)
+    c.tick()
+    assert c.pending == 'departure'
+    c._message_clicked()  # the window asks for both; the arrival is prefilled with the first launch
+    assert [(r['start'], r['end']) for r in de.day_segments(conn, DAY, s).main] == [('09:05', '13:00'),
+                                                                                  ('14:00', '18:30')]
+    db.set_setting(conn, 'app.first_run', '2026-06-01')  # past days with no times
+    db.set_setting(conn, 'reminders.missing', False)  # the missing-days balloon obeys its switch ...
+    shown.clear()
+    c.check_missing(popup=False)
+    assert shown == []
+    db.set_setting(conn, 'reminders.missing', True)
+    db.set_setting(conn, 'reminders.enabled', False)  # ... and the main reminders switch
+    c.check_missing(popup=False)
+    assert shown == []
+    db.set_setting(conn, 'reminders.enabled', True)
+    c.check_missing(popup=False)
+    assert len(shown) == 1
+
+
+def test_lunch_from_the_tray(ctx):
+    conn, s, _ = ctx
+    with pytest.raises(de.EditError):
+        bg.start_lunch(conn, DAY, '12:30', s)  # no arrival yet
+    de.set_arrival(conn, DAY, '09:00', s, DAY)
+    assert not bg.at_lunch(conn, DAY, s)
+    bg.start_lunch(conn, DAY, '12:30', s)
+    assert bg.at_lunch(conn, DAY, s)
+    assert not bg.at_lunch(conn, DAY + dt.timedelta(days=1), s)
+    with pytest.raises(de.EditError):
+        bg.start_lunch(conn, DAY, '12:40', s)  # already at lunch
+    bg.finish_lunch(conn, DAY, '12:50', s)
+    assert not bg.at_lunch(conn, DAY, s)
+    with pytest.raises(de.EditError):
+        bg.finish_lunch(conn, DAY, '13:00', s)
+    de.set_departure(conn, DAY, '18:00', s, DAY)  # an early lunch is not doubled by the schedule's one
+    assert [(r['start'], r['end']) for r in de.day_segments(conn, DAY, s).main] == [('09:00', '12:30'),
+                                                                                  ('12:50', '18:00')]
+
+
+def test_controller_tray_menu(controller, monkeypatch):
+    from PySide6.QtWidgets import QMessageBox
+    c, conn, clock, entries, quits = controller
+    s = load_schedule(conn)
+    shown = []
+    monkeypatch.setattr(c.tray, 'showMessage', lambda *a: shown.append(a[1]))
+    monkeypatch.setattr(c.tray, 'isVisible', lambda: True)
+    answers = []
+    monkeypatch.setattr(QMessageBox, 'question', lambda *a, **k: answers.pop(0))
+    main = lambda: [(r['start'], r['end']) for r in de.day_segments(conn, DAY, s).main]  # noqa: E731
+    clock['now'] = at(9, 20)
+    answers.append(QMessageBox.No)  # 09:02 already there: keep it
+    c.punch('arrival')
+    assert main() == [('09:02', None)] and shown == []
+    answers.append(QMessageBox.Yes)
+    c.punch('arrival')
+    assert main() == [('09:20', None)] and 'Time to cLockIn.' in shown[-1]
+    clock['now'] = at(12, 45)
+    c._update_menu()
+    assert c.actions['lunch'].text() == 'Start lunch break' and not c.lunch_shown
+    c.toggle_lunch()
+    assert main() == [('09:20', '12:45')] and 'Enjoy your meal!' in shown[-1]
+    c._update_menu()
+    assert c.actions['lunch'].text() == 'Finish lunch break' and not c.actions['departure'].isEnabled()
+    assert c.lunch_shown
+    clock['now'] = at(13, 30)
+    c.toggle_lunch()
+    assert main() == [('09:20', '12:45'), ('13:30', None)] and 'Time to cLockIn again.' in shown[-1]
+    assert not c.lunch_shown
+    clock['now'] = at(18, 5)
+    c.punch('departure')
+    assert main() == [('09:20', '12:45'), ('13:30', '18:05')] and '18:05' in shown[-1]
+    c.toggle_lunch()  # the day is closed: an error notification, nothing changes
+    assert main() == [('09:20', '12:45'), ('13:30', '18:05')] and len(shown) == 5
+
+
+def test_lunch_and_active_reminders():
+    r = bg.Reminders()
+    lunch = status(has_arrival=True, lunch_from=12 * 60 + 30, lunch_len=60)
+    assert [t for t, _ in fired(r, lunch, 13 * 60, 14 * 60)] == [13 * 60 + 40, 13 * 60 + 55]  # 60 + 10 min, then 15
+    assert bg.Reminders(overtime=0).due(at(13, 30), lunch) == 'lunch'
+    assert bg.Reminders(lunch=False).due(at(14), lunch) is None
+    r = bg.Reminders()
+    assert r.on_active(at(7, 30), status()) is None  # too early for work
+    assert r.on_active(at(8, 15), status()) == 'arrival'
+    assert r.on_active(at(8, 20), status()) is None  # once a day
+    assert bg.Reminders().on_active(at(13, 10), lunch) == 'back'
+    closed = status(has_arrival=True, departure=18 * 60)
+    assert bg.Reminders().on_active(at(18, 5), closed) is None  # just left
+    assert bg.Reminders().on_active(at(18, 10), closed) == 'extra'
+    assert bg.Reminders(extra=False).on_active(at(21), closed) is None
+    assert bg.Reminders().on_active(at(21), status(workday=False, has_arrival=True, departure=1080)) is None
+
+
+def test_day_status_and_first_activity(ctx):
+    conn, s, cal = ctx
+    bg.log(conn, 'active', {'how': 'unlock'}, at=at(8, 52))
+    bg.log(conn, 'launch', at=at(8, 55))
+    bg.log(conn, 'active', {'how': 'unlock'}, at=at(13, 32))
+    assert bg.first_active_time(conn, DAY) == '08:52'
+    assert bg.first_active_time(conn, DAY, after='12:45') == '13:32'
+    de.set_arrival(conn, DAY, '09:00', s, DAY)
+    bg.start_lunch(conn, DAY, '12:45', s)
+    st = bg.day_status(conn, DAY, s, cal)
+    assert (st.lunch_from, st.lunch_len, st.departure) == (765, 60, None)
+    bg.finish_lunch(conn, DAY, '13:32', s)
+    de.set_departure(conn, DAY, '18:10', s, DAY)
+    st = bg.day_status(conn, DAY, s, cal)
+    assert (st.lunch_from, st.departure, st.open) == (None, 1090, False)
+
+
+def test_month_end_and_sending(ctx, tmp_path):
+    from clockedin.archive import store
+    conn, s, cal = ctx
+    db.set_setting(conn, 'archive.root', str(tmp_path))
+    assert bg.last_workday_of_month(conn, dt.date(2026, 6, 30), s, cal)  # Tuesday
+    assert not bg.last_workday_of_month(conn, dt.date(2026, 6, 29), s, cal)
+    assert bg.last_workday_of_month(conn, dt.date(2026, 7, 31), s, cal)  # Friday
+    assert not bg.last_workday_of_month(conn, dt.date(2026, 5, 31), s, cal)  # Sunday
+    de.set_absence(conn, dt.date(2026, 6, 30), dt.date(2026, 6, 30), 'ferie', s, cal)
+    assert bg.last_workday_of_month(conn, dt.date(2026, 6, 29), s, cal)  # the 30th is a day off
+    july = dt.date(2026, 7, 2)
+    assert bg.unsent_month(conn, july) == (2026, 6)
+    assert bg.unsent_month(conn, dt.date(2026, 6, 2)) is None  # May was before the first launch
+    de.add_extra(conn, dt.date(2026, 6, 10), '09:00', '18:00', 'office', '', False, july)
+    store.export(conn, 'reale', 2026, 6, now=july)
+    doc = conn.execute("SELECT id FROM document WHERE month = 6").fetchone()['id']
+    assert bg.unsent_month(conn, july) == (2026, 6)  # made, not sent
+    store.set_status(conn, doc, 'inviato')
+    assert bg.unsent_month(conn, july) is None
+    assert bg.changed_after_sending(conn) == []
+    de.add_extra(conn, dt.date(2026, 6, 11), '09:00', '18:00', 'office', '', False, july)
+    assert [d['id'] for d in bg.changed_after_sending(conn)] == [doc]
+
+
+def test_controller_working_again(controller, monkeypatch):
+    c, conn, clock, entries, quits = controller
+    shown = []
+    monkeypatch.setattr(c.tray, 'showMessage', lambda *a: shown.append(a[1]))
+    monkeypatch.setattr(c.tray, 'isVisible', lambda: True)
+    extra = []
+    monkeypatch.setattr(c.win, 'add_extra', lambda start=None: extra.append(start))
+    clock['now'] = at(18, 0)
+    c.punch('departure')
+    clock['now'] = at(20, 30)
+    c.on_active('unlock')
+    assert c.pending == 'extra' and 'Working again?' in shown[-1]
+    c._message_clicked()
+    assert extra == ['20:30']
+    assert bg.first_active_time(conn, DAY, after='18:00') == '20:30'
+
+
+def test_quick_entry_absent(ctx):
+    from PySide6.QtWidgets import QApplication
+    import clockedin.ui.tray as tray
+    QApplication.instance() or QApplication([])
+    conn, s, cal = ctx
+    d = tray.QuickEntryDialog(conn, DAY, 'arrival', '09:00')
+    d.absent('malattia')
+    assert d.choice == 'absent' and not bg.day_status(conn, DAY, s, cal).workday
+
+
+def test_long_day_and_rest(ctx):
+    conn, s, _ = ctx
+    yesterday = DAY - dt.timedelta(days=1)
+    de.add_extra(conn, yesterday, '09:00', '18:00', 'office', '', False, DAY)
+    de.add_extra(conn, yesterday, '21:00', '23:30', 'online_meeting', '', False, DAY)
+    de.set_arrival(conn, DAY, '08:00', s, DAY)
+    assert bg.rest_before(conn, DAY) == 8 * 60 + 30  # 23:30 -> 08:00
+    assert bg.rest_before(conn, yesterday) is None
+    assert bg.worked_minutes(conn, at(18, 30)) == 10 * 60 + 30  # still open: counted until now
+    de.set_departure(conn, DAY, '17:00', s, DAY)
+    assert bg.worked_minutes(conn, at(20)) == 8 * 60  # the schedule's lunch break was taken
+
+
+def test_controller_daily_checks(controller, monkeypatch):
+    c, conn, clock, entries, quits = controller
+    shown = []
+    monkeypatch.setattr(c.tray, 'showMessage', lambda *a: shown.append(a[1]))
+    monkeypatch.setattr(c.tray, 'isVisible', lambda: True)
+    conn.execute("INSERT INTO segment (date, start, \"end\", activity, source, status) "
+                 "VALUES ('2026-06-10', '20:00', '21:00', 'phone_call', 'calls', 'proposed')")
+    c.reminders.fired.discard(('proposals', DAY))  # checked at launch, when there were none
+    clock['now'] = at(10)
+    c.check_day(clock['now'], bg.day_status(conn, DAY, *c.ctx))
+    assert shown[-1] == '1 proposal to review' and c.pending == 'proposals'
+    db.set_setting(conn, 'reminders.long_day_hours', 1)
+    clock['now'] = at(10, 30)  # clocked in at 09:02
+    c.check_day(clock['now'], bg.day_status(conn, DAY, *c.ctx))
+    assert 'worked 1 h today' in shown[-1]
+    c.check_day(clock['now'], bg.day_status(conn, DAY, *c.ctx))  # once a day
+    assert len(shown) == 2
+
+
+def test_controller_snooze(controller, monkeypatch):
+    c, conn, clock, entries, quits = controller
+    shown = []
+    monkeypatch.setattr(c.tray, 'showMessage', lambda *a: shown.append(a[1]))
+    monkeypatch.setattr(c.tray, 'isVisible', lambda: True)
+    clock['now'] = at(16)
+    assert c._snooze_end(2) == at(18)
+    assert c._snooze_end('day') == at(0, 0, DAY + dt.timedelta(days=1))
+    assert c._snooze_end('week') == at(0, 0, dt.date(2026, 6, 22))  # next Monday
+    c.snooze(at(18, 30))
+    assert 'snoozed until 18:30' in shown[-1] and c.snoozed_until() == at(18, 30)
+    c._update_menu()
+    assert c.actions['resume'].isEnabled() and '18:30' in c.snooze_menu.title()
+    assert 'snoozed until 18:30' in c.tray.toolTip()
+    clock['now'] = at(18)
+    c.tick()  # the clock-out reminders are due: quiet
+    assert len(shown) == 1
+    clock['now'] = at(18, 30)  # snooze over: the latest one comes
+    c.tick()
+    assert c.pending == 'departure' and len(shown) == 2
+    c.snooze(at(20))
+    c.snooze(None)  # resumed early
+    assert c.snoozed_until() is None and shown[-1] == 'Notifications are back on.'
+    c._update_menu()
+    assert not c.actions['resume'].isEnabled() and c.snooze_menu.title() == 'Snooze notifications'
+
+
+def test_toast_xml():
+    from clockedin.ui.toasts import Toaster
+    xml = Toaster.xml('Lunch & "rest" <ok>', '3:body', [('Clock in at 08:57', '3:0'), ("Not today's", '3:1')])
+    assert '<text>Lunch &amp; "rest" &lt;ok&gt;</text>' in xml and 'launch="3:body"' in xml and 'duration="long"' in xml
+    assert '<action content="Clock in at 08:57" arguments="3:0"/>' in xml and 'content="Not today\'s"' in xml
+    assert '<actions>' not in Toaster.xml('Done.', '4:body', []) and 'duration="short"' in Toaster.xml('x', 'b', [])
+
+
+def test_controller_toast_buttons(controller, monkeypatch):
+    c, conn, clock, entries, quits = controller
+    s = load_schedule(conn)
+    toasts = []
+
+    class FakeToaster:
+        def show(self, text, body, buttons):
+            toasts.append((text, body, buttons))
+    c.toaster = FakeToaster()
+    conn.execute('DELETE FROM segment')
+    c.reminders = bg.Reminders.from_settings(conn)
+    bg.log(conn, 'active', {'how': 'unlock'}, at=at(8, 57))
+    clock['now'] = at(9, 0)
+    c.tick()
+    text, body, buttons = toasts[-1]
+    assert text == 'Good morning! Clock in at 08:57?'
+    assert [label for label, _ in buttons] == ['Clock in at 08:57', 'Not today', 'Snooze 1 h']
+    c._toast_activated(body.replace('body', '0') + 'x')  # not a valid argument of this one: ignored
+    c._toast_activated(buttons[0][1])  # "Clock in at 08:57": recorded straight away, no window
+    assert [r['start'] for r in de.day_segments(conn, DAY, s).main] == ['08:57']
+    assert toasts[-1][0] == 'Clocked in at 08:57. Time to cLockIn.' and toasts[-1][2] == []
+    c._toast_activated(buttons[2][1])  # a button of an older notification: ignored
+    assert c.snoozed_until() is None
+    clock['now'] = at(17, 50)
+    c.tick()
+    text, body, buttons = toasts[-1]
+    assert [label for label, _ in buttons] == ['Clock out at 17:50', 'Not today', 'Snooze 1 h']
+    c._toast_activated(buttons[2][1])
+    assert c.snoozed_until() == at(18, 50)
+    c.snooze(None)
+    clock['now'] = at(18, 0)
+    c.tick()
+    c._toast_activated(toasts[-1][2][1][1])  # Not today
+    assert c.reminders.not_today == DAY and toasts[-1][0] == 'No more reminders today.'
+    c._toast_activated(toasts[-1][1])  # clicking the confirmation itself does nothing
+    assert entries == ['arrival']
+
+
+def test_lunch_icon():
+    from PySide6.QtWidgets import QApplication
+    from clockedin.ui.tray import lunch_icon
+    QApplication.instance() or QApplication([])
+    assert not lunch_icon().pixmap(32).isNull()
 
 
 def test_distance():

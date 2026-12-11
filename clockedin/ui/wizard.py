@@ -12,7 +12,7 @@ from clockedin.docs.pdf import find_soffice
 from clockedin.i18n import APP_LANGUAGES
 from clockedin.ui.schedule_dialog import BaseWeek
 from clockedin.ui.translator import tr_error
-from clockedin.ui.widgets import CountryBox, PositionField
+from clockedin.ui.widgets import CountryBox, PositionField, Switch
 
 STANDARD = {d: [('09:00', '13:00'), ('14:00', '18:00')] for d in range(5)}
 
@@ -69,8 +69,9 @@ class FirstRunWizard(QWizard):
         p = Page(self.tr('Holidays and office'))
         self.country = CountryBox(system_country())
         self.office = PositionField()
-        self.use_location = QCheckBox(self.tr('Use my location to fill Place (office / remote); only the decision is '
-                                              'kept, never the position'))
+        self.use_location = Switch(self.tr('Place from location'))
+        self.use_location.setToolTip(self.tr('Office or remote, from your position; only the decision is kept, '
+                                             'never the position'))
         p.form.addRow(self.tr('Public holidays (country)'), self.country)
         p.form.addRow(self.tr('Office position (optional)'), self.office)
         p.form.addRow('', self.use_location)
@@ -82,10 +83,13 @@ class FirstRunWizard(QWizard):
         p.form.addRow(QLabel(self.tr('PDF export: LibreOffice found.') if find_soffice() else
                              self.tr('PDF export needs LibreOffice (free); DOCX works without it.')))
         self.checks = {}
-        for key, label in (('autostart', 'Start with Windows (in the tray)'),
-                           ('reminders.enabled', 'Remind me to record arrival and departure'),
-                           ('autofill.enabled', 'Autofill: arrival = first start of the day, departure = exit / shutdown')):
-            box = QCheckBox(self.tr(label))
+        for key, label, tip in (
+                ('autostart', 'Start with Windows', 'Starts in the tray when you sign in'),
+                ('reminders.enabled', 'Enable notifications', 'Reminders to clock in and out'),
+                ('autofill.enabled', 'Autofill times',
+                 'Clock-in = first start of the day, clock-out = when you quit; marked for you to check')):
+            box = Switch(self.tr(label))
+            box.setToolTip(self.tr(tip))
             box.setChecked(bool(get_setting(conn, key)))
             self.checks[key] = box
             p.form.addRow('', box)

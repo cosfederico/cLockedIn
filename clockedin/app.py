@@ -41,7 +41,8 @@ def self_check(report: Path) -> int:
                      'clockedin.updates', 'clockedin.ui.tray', 'clockedin.ui.wizard', 'clockedin.ui.archive_view',
                      'clockedin.ui.agent_dialog', 'clockedin.ui.schedule_dialog', 'clockedin.ui.translator',
                      'clockedin.location', 'clockedin.importers.table_import', 'openpyxl', 'keyring',
-                     'winrt.windows.devices.geolocation'):
+                     'winrt.windows.devices.geolocation', 'winrt.windows.ui.notifications',
+                     'winrt.windows.data.xml.dom', 'clockedin.ui.toasts'):
             importlib.import_module(name)
         import holidays
 

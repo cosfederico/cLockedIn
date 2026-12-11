@@ -73,7 +73,7 @@ def export_issues(conn, year: int, month: int, now: dt.date | None = None, tr=la
         "('proposed', 'autofill_pending') GROUP BY date, status ORDER BY date", rng)]
     open_days = {r['date'] for r in conn.execute(
         'SELECT DISTINCT date FROM segment WHERE "end" IS NULL AND date >= ? AND date < ?', (rng[0], now.isoformat()))}
-    issues += [tr(N_('{date}: departure missing')).format(date=fm.d_short(dt.date.fromisoformat(d)))
+    issues += [tr(N_('{date}: clock-out missing')).format(date=fm.d_short(dt.date.fromisoformat(d)))
                for d in sorted(open_days) if d < rng[1]]
     ctx = b.month_context(conn, year, month, now)
     issues += [tr(N_('{date}: working day without times')).format(date=fm.d_short(v.date)) for v in ctx.views

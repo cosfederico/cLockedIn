@@ -145,7 +145,7 @@ class MonthModel(QAbstractTableModel):
         past = v.date < self.now
         no_times = not any(r['end'] for r in ds.main) and v.permessi < v.figures.contract
         if past and v.kind == 'workday' and (no_times or has_open):
-            row.state, row.tooltip = 'missing', tr('Departure missing') if has_open else tr('No times recorded')
+            row.state, row.tooltip = 'missing', tr('Clock-out missing') if has_open else tr('No times recorded')
         if 'autofill' in flags:
             row.state, row.tooltip = 'autofill', tr('Filled with the contract schedule')
         if 'autofill_pending' in flags:
