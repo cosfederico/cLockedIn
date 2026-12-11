@@ -452,6 +452,26 @@ class SettingsDialog(QDialog):
         form.addRow(self.tr('Surname'), self.surname)
         self.country = CountryBox(get_setting(conn, 'holidays.country'))
         form.addRow(self.tr('Public holidays'), self.country)
+        head = QLabel(self.tr('Meal vouchers'))
+        head.setObjectName('H2')
+        form.addRow(head)
+        vouchers = self._check('vouchers.enabled', self.tr('Count my meal vouchers'),
+                               self.tr('Days that earn one, per month, in the timesheet and the hours report'))
+        office_only = self._check('vouchers.office_only', self.tr('Only days at the office'),
+                                  self.tr('Days with office hours (hybrid days too); not remote or business-trip days'))
+        text, hours = self._spin('vouchers.min_hours', self.tr('Worked at least'), low=0, high=12, suffix=' h')
+        hours.setToolTip(self.tr('Hours worked that day; 0: any'))
+        form.addRow(vouchers)
+        for widgets in ((office_only,), (QLabel(text), hours)):  # the rules, indented under the switch
+            rule = QWidget()
+            lay = QHBoxLayout(rule)
+            lay.setContentsMargins(24, 0, 0, 0)
+            for w in widgets:
+                lay.addWidget(w)
+            lay.addStretch()
+            rule.setEnabled(vouchers.isChecked())
+            vouchers.toggled.connect(rule.setEnabled)
+            form.addRow(rule)
         docs = self.tab(self.tr('Documents'), 'document')
         docs.addRow(self.tr('Archive folder'), self._with_browse(self.archive, folder=True))
         docs.addRow(self.tr('LibreOffice (soffice.exe)'), self._with_browse(self.soffice, folder=False))

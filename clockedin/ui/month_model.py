@@ -241,4 +241,5 @@ class MonthModel(QAbstractTableModel):
                 f"{tr('Leave')} {fmt_hours(r.permessi)} · {tr('Extra')} {fmt_hours(r.extra, signed=True)} · "
                 f"{tr('Net')} {fmt_hours(r.netto, signed=True)} · {tr('Office days')} {r.office_days} · "
                 f"{tr('Remote days')} {r.remote_days} · {tr('Hybrid days')} {r.hybrid_days}"
-                + (f" · {tr('Trip days')} {r.trip_days}" if r.trip_days else '') + upto)
+                + (f" · {tr('Trip days')} {r.trip_days}" if r.trip_days else '')
+                + (f" · {tr('Meal vouchers')} {r.vouchers}" if r.vouchers is not None else '') + upto)

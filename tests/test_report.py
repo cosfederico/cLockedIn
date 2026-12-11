@@ -51,3 +51,24 @@ def test_netto_differs_from_extra_is_explained():
     june = rows[5]
     assert june.netto - june.extra == 60
     assert 'Giugno: Netto' in to_markdown(rows)
+
+
+def test_meal_vouchers():
+    conn = setup()
+    now = dt.date(2026, 6, 6)
+    work(conn, dt.date(2026, 6, 1), STD, now)  # office, 8 h: yes
+    work(conn, dt.date(2026, 6, 2), [('09:00', '13:00')], now)  # office, 4 h: too short
+    work(conn, dt.date(2026, 6, 3), STD, now, 'remote')  # remote: no
+    work(conn, dt.date(2026, 6, 4), [('09:00', '13:00')], now)  # hybrid, 8 h: yes
+    work(conn, dt.date(2026, 6, 4), [('14:00', '18:00')], now, 'remote')
+    work(conn, dt.date(2026, 6, 5), STD, now, 'trip')  # business trip: no
+    assert month_row(conn, 2026, 6, now=now).vouchers is None  # not counted unless asked
+    assert '| Buoni pasto |' not in to_markdown(year_report(conn, 2026, now=now))
+    db.set_setting(conn, 'vouchers.enabled', True)
+    assert month_row(conn, 2026, 6, now=now).vouchers == 2
+    db.set_setting(conn, 'vouchers.office_only', False)
+    assert month_row(conn, 2026, 6, now=now).vouchers == 4
+    db.set_setting(conn, 'vouchers.min_hours', 0)
+    assert month_row(conn, 2026, 6, now=now).vouchers == 5
+    md = to_markdown(year_report(conn, 2026, now=now))
+    assert md.splitlines()[0].endswith('| Buoni pasto |') and '| **5** |' in md

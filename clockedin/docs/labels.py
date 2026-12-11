@@ -28,7 +28,7 @@ LABELS = {
                         'Giorni da remoto', 'Giorni ibridi', 'Giorni in trasferta'], 'to_date': 'al',
         'report_average': 'Media mensile: {office} giorni in sede, {remote} da remoto, {hybrid} ibridi, {trip} in '
                           'trasferta',
-        'decimal': ',',
+        'decimal': ',', 'vouchers': 'Buoni pasto',
         'report_note': 'Netto {netto} ≠ Extra {extra} (permessi su giorni senza contratto o oltre le ore di contratto)',
     },
     'en': {
@@ -56,7 +56,7 @@ LABELS = {
                         'Hybrid days', 'Trip days'], 'to_date': 'to',
         'report_average': 'Monthly average: {office} days at the office, {remote} remote, {hybrid} hybrid, {trip} on '
                           'business trips',
-        'decimal': '.',
+        'decimal': '.', 'vouchers': 'Meal vouchers',
         'report_note': 'Net {netto} ≠ Extra {extra} (leave on days without contract hours, or beyond them)',
     },
 }

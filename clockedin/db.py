@@ -254,6 +254,10 @@ DEFAULT_SETTINGS = {
     'location.show_site': False,  # the place shows the office's name: "In sede · HQ"
     'location.home': None,  # {"lat", "lon"}: far from it and from every office = business trip (asked)
     'location.trip_km': 50,
+    # meal vouchers (buoni pasto): counted per month when on
+    'vouchers.enabled': False,
+    'vouchers.office_only': True,  # only days with office hours (office or hybrid days)
+    'vouchers.min_hours': 6,  # and at least this many hours worked (0: any)
     'autofill.departure_from_location': False,  # autofilled departure = last time seen near the office
     # importers (plan §2.3)
     'office.timeline_radius_m': 200,  # a Timeline visit this close to an office counts as the office
