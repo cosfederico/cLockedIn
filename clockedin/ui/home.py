@@ -422,7 +422,8 @@ class HomePage(QWidget):
         from clockedin.ui.charts import BarChart
         chart = BarChart()
         chart.set_data([month_name(m.month)[:3] for m in months], [m.row.netto for m in months], signed=True,
-                       legend=[(tr('Above contract'), 'bar', 'chart_a'), (tr('Below contract'), 'bar', 'chart_b')],
+                       colors=('chart_over', 'chart_a'),  # as in Hours worked: red above the contract
+                       legend=[(tr('Above contract'), 'bar', 'chart_over'), (tr('Below contract'), 'bar', 'chart_a')],
                        tips=[f'{month_name(m.month)}: {fmt_hours(m.row.netto, signed=True)}' for m in months])
         return chart
 

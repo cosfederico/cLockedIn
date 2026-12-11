@@ -495,3 +495,19 @@ def test_hours_report_as_pdf(win, monkeypatch, tmp_path):
     next(b for b in win.home.content.findChildren(QPushButton) if b.text() == 'Export PDF…').click()
     assert target.read_bytes().startswith(b'%PDF') and len(pypdfium2.PdfDocument(str(target))) >= 1
     # (no text check: the offscreen platform has no fonts)
+
+
+def test_balance_is_red_above_and_blue_below(qapp):
+    from PySide6.QtGui import QImage
+    from clockedin.ui import theme
+    from clockedin.ui.home import HomePage
+    from types import SimpleNamespace as NS
+    months = [NS(month=1, row=NS(netto=300)), NS(month=2, row=NS(netto=-200))]
+    chart = HomePage._balance_chart(months)
+    chart.resize(300, 220)
+    img = QImage(300, 220, QImage.Format_ARGB32)
+    img.fill(0)
+    chart.render(img)
+    colors = {img.pixelColor(x, y).name() for x in range(300) for y in range(220)}
+    assert {theme.color('chart_over').name(), theme.color('chart_a').name()} <= colors
+    assert theme.color('chart_b').name() not in colors

@@ -1,9 +1,9 @@
 """Small charts for the dashboards, painted with Qt (no chart library): thin bars on a recessive grid, one axis,
 a legend when there is more than one thing to tell apart, and the exact value on hover.
 
-Colours come from the theme: chart_a (blue, the main series or 'more than the contract'), chart_b (orange,
-'less than the contract') and chart_over (red, the part of a bar above its marker); each validated against chart_a for
-colour-blind separation and contrast in light and dark mode."""
+Colours come from the theme: chart_a (blue, the main series, or 'less than the contract'), chart_over (red, 'more than
+the contract') and chart_b (orange, the default for negative bars); each validated against chart_a for colour-blind
+separation and contrast in light and dark mode."""
 from PySide6.QtCore import QPointF, QRectF, Qt
 from PySide6.QtGui import QColor, QFont, QFontMetricsF, QPainter, QPen
 from PySide6.QtWidgets import QSizePolicy, QToolTip, QWidget
@@ -29,6 +29,7 @@ class BarChart(QWidget):
         super().__init__(parent)
         self.labels, self.values, self.markers, self.signed, self.legend = [], [], None, False, []
         self.over: str | None = None
+        self.colors = ('chart_a', 'chart_b')
         self.tips: list[str] = []
         self.setMinimumHeight(220)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
@@ -36,10 +37,11 @@ class BarChart(QWidget):
 
     def set_data(self, labels: list[str], values: list[int], markers: list[int] | None = None, signed: bool = False,
                  legend: list[tuple[str, str, str]] | None = None, tips: list[str] | None = None,
-                 over: str | None = None) -> None:
+                 over: str | None = None, colors: tuple[str, str] = ('chart_a', 'chart_b')) -> None:
         """legend: (text, 'bar' or 'line', colour token). tips: hover text per bar. over: colour token for the part of
-        a bar above its marker."""
+        a bar above its marker. colors: tokens for positive and negative bars."""
         self.labels, self.values, self.markers, self.signed, self.over = labels, values, markers, signed, over
+        self.colors = colors
         self.legend, self.tips = legend or [], tips or []
         self.update()
 
@@ -79,7 +81,7 @@ class BarChart(QWidget):
             slot = self._slot(i, plot)
             width = min(26.0, slot.width() * 0.5)
             x = slot.center().x() - width / 2
-            color = theme.color('chart_b' if self.signed and value < 0 else 'chart_a')
+            color = theme.color(self.colors[1] if self.signed and value < 0 else self.colors[0])
             split = self.markers[i] if self.over and self.markers and value > self.markers[i] > 0 else None
             if split is None:
                 self._bar(p, x, width, y(value), y(0), color)

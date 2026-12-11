@@ -3,16 +3,25 @@
 Notable changes to cLockedIn, newest first. Versions follow [semantic versioning](https://semver.org). Each release
 is on [GitHub](https://github.com/cosfederico/cLockedIn/releases) with its Windows installer.
 
-## Unreleased
+## 1.1.0 — 2026-12-11
 
-- Year page: Generate all makes every month's sheets, either only the new or changed ones or all of them again.
-- Home and the timesheet show the same month: pick a month in Home and the timesheet opens on it. Double-click a
-  month in the library to open its timesheet.
-- Ctrl+Tab and Ctrl+Shift+Tab go through the tabs in the order shown. Drag tabs to reorder them.
-- Click the month or week title, or the calendar button, to jump to any day (Ctrl+G).
-- Autofill month fills every working day of the month without times, from your schedule and its variations.
-- Hours worked per month shows the hours above the contract in red.
-- Hours report: Export PDF saves the figures, charts and table as a PDF.
+### Timesheet
+- Jump to any day: click the month or week title, or the new calendar button next to it (Ctrl+G).
+- Autofill month fills every working day of the month that has no times, future days included, from your schedule
+  and its variations. Days already filled, weekends and holidays stay as they are.
+- Home and the timesheet show the same month. Pick a month in Home and the timesheet opens on it; move to another
+  month in the timesheet and Home follows. Double-click a month in the library to open its timesheet.
+
+### Documents
+- Generate all on the year page makes the Contract, Real and Detail sheets of every month, in the background.
+  Choose *Only new or changed* or *Regenerate all*.
+- Hours report: Export PDF saves the figures, the charts and the month-by-month table as an A4 PDF, always in light
+  colours.
+- Charts: in Hours worked per month, the hours above the contract are red. In Balance per month, months above the
+  contract are red and months below are blue.
+
+### App
+- Ctrl+Tab and Ctrl+Shift+Tab go through the tabs in the order shown, round and round. Drag a tab to move it.
 
 ## 1.0.0 — 2026-12-10
 
