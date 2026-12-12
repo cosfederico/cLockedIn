@@ -3,7 +3,7 @@
 Notable changes to cLockedIn, newest first. Versions follow [semantic versioning](https://semver.org). Each release
 is on [GitHub](https://github.com/cosfederico/cLockedIn/releases) with its Windows installer.
 
-## Unreleased
+## 1.3.0 — 2026-12-12
 
 ### Location
 - New *Settings → Location* page. Your position is never saved: the app only measures the distance from your
