@@ -42,7 +42,6 @@ def test_documents_in_english_and_back(tmp_path):
     conn = new_db(**{'doc.language': 'en'})
     db.add_segment(conn, dt.date(2026, 7, 1), '09:00', '13:00', 'office', 'manual', now=dt.date(2026, 7, 31))
     db.add_segment(conn, dt.date(2026, 7, 1), '14:00', '19:00', 'office', 'manual', now=dt.date(2026, 7, 31))
-    db.set_day(conn, dt.date(2026, 7, 1), 'workday', luogo='In sede')
     db.set_day(conn, dt.date(2026, 7, 2), 'ferie')
     now = dt.date(2026, 7, 31)
     real = b.build_real(conn, 2026, 7, now=now)

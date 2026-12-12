@@ -86,7 +86,7 @@ def test_duplicate_month_keeps_most_complete(conn):
 
 
 def test_save_is_all_or_nothing(conn, monkeypatch):
-    db.set_day(conn, dt.date(2026, 3, 2), 'workday', luogo='Remoto')
+    db.set_day(conn, dt.date(2026, 3, 2), 'workday', note='mine')
     db.add_segment(conn, dt.date(2026, 3, 2), '09:00', '13:00', 'remote', 'manual', now=CUT)
     p = prepare(conn, LegacySheet('m.docx', {}, [row('2026-03-02', STD, 480, luogo='In sede'),
                                                   row('2026-03-03', STD, 480)]))
@@ -103,7 +103,7 @@ def test_save_is_all_or_nothing(conn, monkeypatch):
     monkeypatch.setattr(db, 'add_segment', failing_add)
     with pytest.raises(OSError):
         li.save(conn, p, CUT)
-    assert [tuple(r) for r in conn.execute('SELECT date, kind, luogo FROM day')] == [('2026-03-02', 'workday', 'Remoto')]
+    assert [tuple(r) for r in conn.execute('SELECT date, kind, note FROM day')] == [('2026-03-02', 'workday', 'mine')]
     assert [tuple(r) for r in conn.execute('SELECT date, source FROM segment')] == [('2026-03-02', 'manual')]
 
 

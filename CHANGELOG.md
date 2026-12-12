@@ -3,6 +3,47 @@
 Notable changes to cLockedIn, newest first. Versions follow [semantic versioning](https://semver.org). Each release
 is on [GitHub](https://github.com/cosfederico/cLockedIn/releases) with its Windows installer.
 
+## 1.3.0 — 2026-12-12
+
+### Location
+- New *Settings → Location* page. Your position is never saved: the app only measures the distance from your
+  offices and keeps the result. You can add several offices (near any of them counts as the office) and set the
+  radius. A *Test location* button shows what the app sees, and a shortcut opens the Windows location settings.
+- Set an office's position on a map: search the address, or click the place (OpenStreetMap, only while the map is
+  open). *Use current position* still works when you are there.
+- The first-run setup has its own *Location* step. Turning it on asks Windows for permission right away and shows
+  whether it works.
+- The position is checked when you clock in: at start with autofill, from the tray or a notification, when you type
+  the clock-in time, back from lunch, and when you autofill today. Your hours become *Office* or *Remote* and show a
+  pin. If you change one of them, the app asks first. If the check fails, a warning notification says why.
+- While you are clocked in at the office it checks again, every 30 minutes (every 10 after the schedule end). If you
+  have left, a notification asks *Did you clock out?*. Nothing changes until you answer. *Yes* clocks you out at
+  the last time you were seen there. *No, still working* makes the time since then remote; if you left after the
+  schedule end, the overtime is remote from the schedule end. As an option, it also checks on remote days:
+  reaching the office makes your hours *Office* from then on.
+- Only fresh, precise readings decide: a position known only from the internet connection (no Wi-Fi, or a VPN) is
+  refused, and a reading too imprecise to tell is checked again a few minutes later. *Did you clock out?* comes only
+  after two readings away in a row. In the half hour before the schedule end the check runs every 5 minutes.
+- Lunch: leaving the office around the lunch break asks *Out for lunch? Start the break at 12:55*; coming back asks
+  *Welcome back! End the lunch break at 13:52?*.
+- Business trips: with your home position set, being far from home and every office on a working day asks
+  *A business trip today?*. Yes turns the day into *Trasferta*, a new place and activity counted in the report.
+- Optionally the place shows the office's name: *Office · HQ*.
+- Readings are kept for their day only, then deleted.
+- *Test location* and *Use current position* run in the background, with a busy bar and a *Cancel* that stops at
+  once.
+
+### Office and remote
+- *Place* always comes from your hours and can no longer be set on its own, so the two can't disagree: *Office*,
+  *Remote*, or *Hybrid* when a day has both. To change it, change the hours' activity. Archived documents show as
+  out of date once: generate them again.
+- The month pages, the status line and the hours report (on screen, PDF, CSV and in the archive) count your office,
+  remote and hybrid days. The year adds the monthly averages and a chart.
+
+### Meal vouchers
+- *Settings → You → Meal vouchers* counts the days that earn one: only days at the office, and/or at least so many
+  hours worked. The count is in the month pages, the status line and the hours report.
+
 ## 1.2.1 — 2026-12-11
 
 - The app tidies up after itself in the Windows temporary folder: at each start it deletes what it left there more

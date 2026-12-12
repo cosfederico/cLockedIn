@@ -1,4 +1,4 @@
-"""Day editing used by the UI (plan §7): arrival/departure, lunch, absences, extra hours, place.
+"""Day editing used by the UI (plan §7): arrival/departure, lunch, absences, extra hours.
 
 Every operation validates its input and writes in one transaction. Errors raise EditError with a message
 meant for the user.
@@ -56,13 +56,15 @@ def lunch_window(schedule: Schedule, date: dt.date) -> tuple[int, int] | None:
 
 
 def _activity(conn, date: dt.date) -> str:
-    row = conn.execute('SELECT luogo FROM day WHERE date = ?', (date.isoformat(),)).fetchone()
-    return 'remote' if row and row['luogo'] == 'Remoto' else 'office'
+    """Activity of a new interval: where the day's latest one is (office or remote), else office."""
+    row = conn.execute("SELECT activity FROM segment WHERE date = ? AND activity IN ('office', 'remote', 'trip') "
+                       "AND status != 'rejected' ORDER BY start DESC LIMIT 1", (date.isoformat(),)).fetchone()
+    return row['activity'] if row else 'office'
 
 
-def _add(conn, date, start, end, activity, now):
+def _add(conn, date, start, end, activity, now, place_source=None):
     try:
-        return db.add_segment(conn, date, start, end, activity, 'manual', now=now)
+        return db.add_segment(conn, date, start, end, activity, 'manual', now=now, place_source=place_source)
     except ValueError as e:
         raise EditError(str(e)) from None
 
@@ -104,7 +106,7 @@ def set_departure(conn, date, text, schedule, now):
         if last['end'] is None and len(main) == 1 and win and s < win[0] and e > win[1]:
             # closing a live arrival with no break recorded: the schedule's lunch break is assumed taken (plan §2.2)
             _update(conn, last['id'], end=hhmm(win[0]))
-            _add(conn, date, hhmm(win[1]), t, last['activity'], now)
+            _add(conn, date, hhmm(win[1]), t, last['activity'], now, last['place_source'])
         else:
             _update(conn, last['id'], end=t)
 
@@ -127,7 +129,7 @@ def set_lunch(conn, date, start: str | None, minutes: int, schedule, now):
             if not s < lo < hi < e:
                 raise EditError('the lunch must fall inside the working interval')
             _update(conn, main[0]['id'], end=hhmm(lo))
-            _add(conn, date, hhmm(hi), main[0]['end'], main[0]['activity'], now)
+            _add(conn, date, hhmm(hi), main[0]['end'], main[0]['activity'], now, main[0]['place_source'])
         else:
             (s, _), (_, e) = _closed(main[0]), _closed(main[1])
             if not s < lo < hi < e:
@@ -180,17 +182,11 @@ def set_cell(conn, date, slot: str, text: str, schedule, now):
 
 def _upsert_day(conn, date, schedule, calendar, **changes):
     row = conn.execute('SELECT * FROM day WHERE date = ?', (date.isoformat(),)).fetchone()
-    cur = dict(row) if row else {'kind': default_kind(date, schedule, calendar), 'luogo': None,
-                                  'luogo_source': None, 'permessi_min': 0, 'note': None, 'sick_but_worked': 0}
+    cur = dict(row) if row else {'kind': default_kind(date, schedule, calendar), 'permessi_min': 0, 'note': None,
+                                  'sick_but_worked': 0}
     cur.update(changes)
-    db.set_day(conn, date, cur['kind'], luogo=cur['luogo'], luogo_source=cur['luogo_source'],
-               permessi_min=cur['permessi_min'], note=cur['note'], sick_but_worked=bool(cur['sick_but_worked']))
-
-
-def set_luogo(conn, date, luogo: str | None, schedule, calendar):
-    if luogo not in (None, 'In sede', 'Remoto'):
-        raise EditError(f'unknown place {luogo!r}')
-    _upsert_day(conn, date, schedule, calendar, luogo=luogo, luogo_source=luogo and 'manual')
+    db.set_day(conn, date, cur['kind'], permessi_min=cur['permessi_min'], note=cur['note'],
+               sick_but_worked=bool(cur['sick_but_worked']))
 
 
 def set_note(conn, date, note: str | None, schedule, calendar):
@@ -258,7 +254,7 @@ def set_absence(conn, first: dt.date, last: dt.date, kind: str, schedule: Schedu
 
 
 def clear_day(conn, date: dt.date) -> None:
-    """Remove the day's times, absence and place: back to the plain schedule."""
+    """Remove the day's times and absence: back to the plain schedule."""
     with transaction(conn):
         conn.execute('DELETE FROM segment WHERE date = ?', (date.isoformat(),))
         conn.execute('DELETE FROM day WHERE date = ?', (date.isoformat(),))
@@ -286,8 +282,11 @@ def extra_preview(conn, date, start, end, schedule, calendar, exclude_id: int | 
 
 
 def edit_segment(conn, seg_id: int, start: str, end: str | None, activity: str, note: str, private: bool) -> None:
+    """A new activity is the user's choice: no location check changes it afterwards."""
+    row = conn.execute('SELECT activity FROM segment WHERE id = ?', (seg_id,)).fetchone()
+    moved = {'place_source': 'user', 'site': None} if row and row['activity'] != activity else {}
     _update(conn, seg_id, start=_t(start), end=_t(end) if end else None, activity=activity, note=note or None,
-            note_private=int(private))
+            note_private=int(private), **moved)
 
 
 def confirm_segment(conn, seg_id: int) -> None:

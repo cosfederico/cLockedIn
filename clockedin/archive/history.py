@@ -21,6 +21,18 @@ def history(conn, limit: int = 500, origin_name: str | None = None) -> list:
     return list(conn.execute(sql, ((origin_name,) if origin_name else ()) + (limit,)))
 
 
+def _columns(conn, table: str) -> set[str]:
+    """The table's columns now: older audit rows and snapshots may name columns since removed, or lack new ones."""
+    return {r[1] for r in conn.execute(f'PRAGMA table_info({table})')}
+
+
+def _same(current: dict | None, logged: dict | None) -> bool:
+    """The row is as the audit left it, on the columns both know."""
+    if current is None or logged is None:
+        return current is logged
+    return all(current[k] == v for k, v in logged.items() if k in current)
+
+
 def _current(conn, table: str, row: dict) -> dict | None:
     keys = KEYS[table]
     r = conn.execute(f'SELECT * FROM {table} WHERE ' + ' AND '.join(f'"{k}" = ?' for k in keys),
@@ -44,14 +56,14 @@ def undo(conn, audit_id: int) -> int:
             before = json.loads(e['before']) if e['before'] else None
             after = json.loads(e['after']) if e['after'] else None
             key_row = after or before
-            if _current(conn, table, key_row) != after:
+            if not _same(_current(conn, table, key_row), after):
                 raise UndoError(f'{table} {e["row_key"]} changed again later: undo that change first')
             keys = KEYS[table]
             where = ' AND '.join(f'"{k}" = ?' for k in keys)
             if after is not None:
                 conn.execute(f'DELETE FROM {table} WHERE {where}', [after[k] for k in keys])
             if before is not None:
-                cols = list(before)
+                cols = [c for c in before if c in _columns(conn, table)]
                 conn.execute(f'INSERT INTO {table} ({_cols(cols)}) VALUES ({", ".join("?" * len(cols))})',
                              [before[c] for c in cols])
     return len(entries)
@@ -67,7 +79,8 @@ def restore_month(conn, snapshot: dict, year: int, month: int) -> None:
             conn.execute(f'DELETE FROM {table} WHERE date >= ? AND date < ?', rng)
         for table, rows in (('day', snapshot.get('days', [])), ('segment', snapshot.get('segments', [])),
                             ('day_schedule_override', snapshot.get('overrides', []))):
+            known = _columns(conn, table)
             for r in rows:
-                cols = [c for c in r if c != 'id']
+                cols = [c for c in r if c != 'id' and c in known]
                 conn.execute(f'INSERT INTO {table} ({_cols(cols)}) VALUES ({", ".join("?" * len(cols))})',
                              [r[c] for c in cols])

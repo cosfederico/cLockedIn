@@ -164,6 +164,11 @@ Ogni documento esce in Word e in PDF, e ogni versione viene conservata.
 - **Promemoria e autocompilazione in background.** Parte con Windows nell'area di notifica, ti ricorda di timbrare
   entrata e uscita e può compilare la giornata da quando il computer era acceso. Con il tasto destro sull'icona segni
   entrata, uscita e pausa pranzo all'ora attuale.
+- **In sede o da remoto dalla posizione (facoltativo).** Quando timbri l'entrata l'app controlla dove sei e segna le
+  tue ore *In sede* o *Remoto*. Mentre lavori in sede controlla di nuovo, e ti chiede se esci senza timbrare. Un
+  giorno con entrambi è *Ibrido*; lontano da casa e da ogni sede, una trasferta. Anche la pausa pranzo si segna
+  dalla posizione. Le sedi si scelgono sulla mappa. Il report delle ore conta ogni tipo di giorno, e se vuoi i buoni
+  pasto.
 - **Importa quello che hai già.** Vecchi fogli ore da Word o Excel (qualsiasi impaginazione, con una mappatura delle
   colonne che confermi tu), registro chiamate Android ed esportazioni di Google Timeline. Il tempo importato resta
   una **proposta** finché non lo accetti.
@@ -218,18 +223,17 @@ dati e archivio restano.
 
 ## Novità
 
-Versione attuale: **1.2.1**. Il meglio:
+Versione attuale: **1.3.0**. Il meglio:
 
-- **Timbra entrata e uscita dall'area di notifica** (tasto destro), pausa pranzo compresa: l'icona mostra una tazza
-  mentre mangi.
-- **Notifiche con pulsanti**: *Timbra entrata alle 08:57* la registra con un clic; *Non oggi*, *Silenzia*.
-- **Segue il tuo computer**: il primo sblocco del giorno suggerisce l'entrata; se lo riusi dopo l'uscita ti chiede
-  se stai facendo straordinari.
-- **Fine mese**: promemoria per generare e inviare i fogli ore, e un avviso se uno inviato non corrisponde più.
-- **Impostazioni → Notifiche**: un interruttore e un intervallo per ogni promemoria, e silenzia dall'area di
-  notifica.
+- **In sede o da remoto dalla posizione** (facoltativo): controllata quando timbri l'entrata; la tua posizione non
+  viene mai salvata. Scegli le sedi sulla mappa, provala in *Impostazioni → Posizione*.
+- **Hai timbrato l'uscita?** Se lasci la sede mentre lavori l'app te lo chiede, e lo stesso per la pausa pranzo.
+- **Il luogo segue le tue ore**: *In sede*, *Remoto*, *Ibrido* con entrambi, *Trasferta* lontano da casa.
+- **Buoni pasto**: contati ogni mese, con le regole del tuo contratto.
+- **Report delle ore** con i giorni in sede, da remoto e ibridi, le medie mensili e un grafico.
 
-La serie 1.1 ha aggiunto *Vai a qualsiasi giorno* (<kbd>Ctrl</kbd>+<kbd>G</kbd>), *Autocompila mese*, *Genera tutti*
+La serie 1.2 ha aggiunto le timbrature dall'area di notifica, le notifiche con pulsanti e i promemoria di fine
+mese. La serie 1.1 ha aggiunto *Vai a qualsiasi giorno* (<kbd>Ctrl</kbd>+<kbd>G</kbd>), *Autocompila mese*, *Genera tutti*
 per un anno, il report ore in PDF e gli aggiornamenti che riaprono l'app.
 
 Storia completa (in inglese): [CHANGELOG.md](CHANGELOG.md).
@@ -242,8 +246,9 @@ Storia completa (in inglese): [CHANGELOG.md](CHANGELOG.md).
 - L'analisi delle chat parte solo quando la avvii tu. Vengono inviati solo i messaggi che contano (i tuoi, fuori
   orario o di lavoro), e l'app chiede conferma prima del primo invio di un file a un fornitore. Le chiavi API stanno
   in Gestione credenziali di Windows, mai nel database.
-- La geolocalizzazione è spenta di default. Se attiva, si salvano solo la decisione (ufficio o remoto) e la
-  distanza, mai le coordinate.
+- La posizione è spenta di default. Se attiva, la tua posizione non viene mai salvata: l'app misura solo la
+  distanza dalle tue sedi e tiene il risultato (in sede o remoto) sulle tue ore. La mappa delle sedi e la ricerca
+  degli indirizzi usano OpenStreetMap, solo mentre quella finestra è aperta.
 
 ## Scorciatoie da tastiera
 

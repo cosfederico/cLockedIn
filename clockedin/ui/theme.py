@@ -27,11 +27,12 @@ DARK = dict(canvas='#202020', surface='#2B2B2B', alt='#272727', hover='#343434',
 
 # one colour per activity everywhere (week view, day bar, charts), in this fixed order; validated for colour-blind
 # separation between neighbours (also last-to-first, as in a pie) in both themes
-ACTIVITY_ORDER = ('office', 'phone_call', 'remote', 'in_person_meeting', 'online_meeting')
+ACTIVITY_ORDER = ('office', 'phone_call', 'remote', 'in_person_meeting', 'online_meeting', 'trip')
 LIGHT.update(act_office='#257DE0', act_phone_call='#F47230', act_remote='#00B894', act_in_person_meeting='#F2A600',
-             act_online_meeting='#EE7FAC')
+             act_online_meeting='#EE7FAC', act_trip='#8A6A4F',
+             place_hybrid='#8B6FE8')  # hybrid day: office and remote hours
 DARK.update(act_office='#338CED', act_phone_call='#E76624', act_remote='#00A888', act_in_person_meeting='#D28E05',
-            act_online_meeting='#E24D8B')
+            act_online_meeting='#E24D8B', act_trip='#A88466', place_hybrid='#9D86F0')
 
 ICONS = dict(home='E80F', calendar='E787', clock='E823', add='E710', delete='E74D', edit='E70F', save='E74E',
              save_as='E792', download='E896', folder='E8B7', open_file='E8E5', document='E8A5', pdf='EA90',

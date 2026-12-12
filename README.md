@@ -163,6 +163,10 @@ Every document comes out as Word and PDF, and every version is kept.
 - **Reminders and autofill in the background.** Starts with Windows in the tray, reminds you to clock in
   and out, and can fill the day from when the computer was on. Right-click the tray icon to clock in, out
   and to lunch at the current time.
+- **Office or remote from your location (optional).** When you clock in, the app checks where you are and marks your
+  hours *Office* or *Remote*. While you are clocked in at the office it checks again, and asks if you leave without
+  clocking out, or out for lunch. A day with both is *Hybrid*; far from home and every office, a business trip.
+  Set your offices on a map. The hours report counts each kind of day, and your meal vouchers if you want.
 - **Import what you already have.** Old timesheets from Word or Excel (any layout, with a column mapping you
   confirm), Android call logs and Google Timeline exports. Imported time is a **proposal** until you accept it.
 - **Chat analysis (optional).** Finds work done outside office hours in a WhatsApp or Teams export, with a provider
@@ -208,16 +212,17 @@ stays. *File → About* shows what is new in the version on offer. Uninstalling 
 
 ## What's new
 
-Current release: **1.2.1**. Highlights:
+Current release: **1.3.0**. Highlights:
 
-- **Clock in and out from the tray** (right click), lunch break included: the icon shows a cup while you eat.
-- **Notifications with buttons**: *Clock in at 08:57* records it in one click; *Not today*, *Snooze*.
-- **Follows your computer**: the first unlock of the day suggests your clock-in; using it again after clocking out
-  asks if you are working extra hours.
-- **Month end**: reminders to generate and send the timesheets, and a notice if a sent one no longer matches.
-- **Settings → Notifications**: a switch and an interval for every reminder, and snooze from the tray.
+- **Office or remote from your location** (optional): checked when you clock in; your position is never saved.
+  Set your offices on a map, test it in *Settings → Location*.
+- **Did you clock out?** Leaving the office while clocked in asks, and so does going out for lunch.
+- **Place follows your hours**: *Office*, *Remote*, *Hybrid* with both, *Business trip* far from home.
+- **Meal vouchers**: counted per month, with your contract's rules.
+- **Hours report** with your office, remote and hybrid days, monthly averages and a chart.
 
-The 1.1 line added *Go to any day* (<kbd>Ctrl</kbd>+<kbd>G</kbd>), *Autofill month*, *Generate all* for a year, the
+The 1.2 line added clock in and out from the tray, notifications with buttons and month-end reminders. The 1.1 line
+added *Go to any day* (<kbd>Ctrl</kbd>+<kbd>G</kbd>), *Autofill month*, *Generate all* for a year, the
 hours report as PDF and updates that reopen the app.
 
 Full history: [CHANGELOG.md](CHANGELOG.md).
@@ -230,8 +235,9 @@ Full history: [CHANGELOG.md](CHANGELOG.md).
 - Chat analysis runs only when you start it. Only the messages that matter (yours, outside office hours, or about
   work) are sent, and the app asks before the first send of a file to a provider. API keys are kept in Windows
   Credential Manager, never in the database.
-- Geolocation is off by default. When on, only the decision (office or remote) and the distance are saved, never
-  coordinates.
+- Location is off by default. When on, your position is never saved: the app only measures the distance from your
+  offices and keeps the result (office or remote) on your hours. The office map and address search use
+  OpenStreetMap, only while that window is open.
 
 ## Keyboard shortcuts
 
@@ -343,14 +349,22 @@ holiday data, translations, PDF rendering, the changelog entry for this version,
 <details>
 <summary><strong>Make a release</strong></summary>
 
-1. Set the version in `clockedin/__init__.py` and add its section to `CHANGELOG.md` (the build refuses otherwise).
-2. Build the installer and commit.
-3. Tag and publish, attaching the installer. Its name must end in `-setup.exe` for the in-app updater, and the
-   app finds only a published release (not a draft or pre-release) of a public repository:
+Work goes on `develop` (features on branches from it, merged with `--no-ff`); `main` holds only releases.
+
+1. On `develop`: set the version in `clockedin/__init__.py`, turn *Unreleased* in `CHANGELOG.md` into the version and
+   date (the build refuses otherwise), update *What's new*, and commit as `cLockedIn 1.3.0`.
+2. Merge into `main` and tag the merge:
    ```
-   git tag v1.2.1 && git push origin main v1.2.1
-   gh release create v1.2.1 dist\cLockedIn-1.2.1-setup.exe --title "cLockedIn 1.2.1" --notes-file CHANGELOG.md
+   git checkout main && git merge --no-ff develop -m "Release 1.3.0" && git tag v1.3.0
+   git checkout develop && git push origin develop main v1.3.0
    ```
+3. Build the installer (`python packaging\build.py`) and try it.
+4. Publish, attaching the installer. Its name must end in `-setup.exe` for the in-app updater, and the app finds only
+   a published release (not a draft or pre-release) of a public repository:
+   ```
+   gh release create v1.3.0 dist\cLockedIn-1.3.0-setup.exe --title "v1.3.0" --notes-file notes.md --verify-tag
+   ```
+   (`notes.md`: the version's section of `CHANGELOG.md`.)
 </details>
 
 <details>

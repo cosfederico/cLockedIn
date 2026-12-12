@@ -8,7 +8,7 @@ import json
 from dataclasses import dataclass
 
 from clockedin import day_edit as de
-from clockedin.db import get_setting, origin, set_setting, transaction
+from clockedin.db import add_segment, get_setting, origin, set_setting, transaction, update_segment
 from clockedin.docs.build_docx import hhmm, schedule_intervals
 from clockedin.model import DAY, to_min
 from clockedin.rules import COUNTED_STATUSES, Calendar, Schedule, default_kind
@@ -275,24 +275,161 @@ def on_shutdown(conn, now: dt.datetime, schedule: Schedule) -> None:
     log(conn, 'shutdown', at=now)
 
 
-def record_position(conn, now: dt.datetime, distance_m: float, schedule: Schedule, calendar: Calendar) -> str | None:
-    """A location sample: log only the distance and the decision (no coordinates), then set today's place
-    unless the user set it by hand. Any sample near the office today means office (plan §8.8)."""
-    near = distance_m <= get_setting(conn, 'office.geo_radius_m')
-    log(conn, 'geo', {'distance_m': round(distance_m), 'near': near}, at=now)
-    day = now.date()
-    row = conn.execute('SELECT kind, luogo_source FROM day WHERE date = ?', (day.isoformat(),)).fetchone()
-    kind = row['kind'] if row else default_kind(day, schedule, calendar)
-    if kind != 'workday' or (row and row['luogo_source'] == 'manual'):
+# --- location (plan §8.8): Office or Remote for today's hours, from the distance to the nearest office -------------
+
+def open_segment(conn, day: dt.date):
+    """The interval running now (clocked in, not out yet), if any."""
+    return conn.execute("SELECT * FROM segment WHERE date = ? AND \"end\" IS NULL AND status != 'rejected' "
+                        'ORDER BY start DESC LIMIT 1', (day.isoformat(),)).fetchone()
+
+
+def to_locate(conn, day: dt.date) -> list:
+    """The day's office / remote hours waiting for a location check: the running interval (clock-in, autofill at
+    start, back from lunch) and autofilled hours. Not the ones already checked or changed by hand."""
+    return list(conn.execute("SELECT * FROM segment WHERE date = ? AND place_source IS NULL AND status != 'rejected' "
+                             "AND activity IN ('office', 'remote') AND (\"end\" IS NULL OR source = 'autofill')",
+                             (day.isoformat(),)))
+
+
+DENSE_MIN = 5  # checks in the last half hour before the schedule end: the clock-out time comes from them
+RECHECK = dt.timedelta(minutes=2)  # a first reading away from the office, or one too imprecise, is checked again
+
+
+def location_due(conn, now: dt.datetime, schedule: Schedule, last: dt.datetime | None, failed: set,
+                 recheck: dt.datetime | None = None) -> str | None:
+    """Why to ask for the position now, or None.
+    'clock_in': hours to locate (see to_locate) whose check has not failed yet (`failed`: their ids).
+    'periodic': `recheck` time reached; or still clocked in and the last check was `location.every_min` ago
+    (DENSE_MIN around the lunch break and in the half hour before the schedule end, `location.overtime_every_min`
+    after it); at lunch out of the office, every DENSE_MIN (back yet?). On remote days only with
+    `location.remote_days`, or to retry a check that failed."""
+    from clockedin.location import offices
+    if not get_setting(conn, 'location.enabled') or not offices(conn):
         return None
-    place = 'In sede' if near or last_near_time(conn, day) else 'Remoto'
-    with origin(conn, 'geolocation'):
-        de._upsert_day(conn, day, schedule, calendar, luogo=place, luogo_source='geolocation')
-    return place
+    day = now.date()
+    pending = to_locate(conn, day)
+    if any(r['id'] not in failed for r in pending):
+        return 'clock_in'
+    seg = open_segment(conn, day)
+    lunch = seg is None and _out_to_lunch(conn, day, schedule)
+    if recheck is not None and now >= recheck and (seg is not None or pending or lunch):
+        return 'periodic'
+    if not get_setting(conn, 'location.periodic') or not (lunch or seg and seg['activity'] in ('office', 'remote')):
+        return None
+    if seg and seg['activity'] == 'remote' and seg['place_source'] and not get_setting(conn, 'location.remote_days'):
+        return None
+    ref = schedule_intervals(schedule.standard(day))
+    m = now.hour * 60 + now.minute
+    every = (DENSE_MIN if lunch or (seg['activity'] == 'office' and _lunch_time(conn, now, schedule)) else
+             get_setting(conn, 'location.every_min') if not ref or m < ref[-1][1] - 30 else
+             DENSE_MIN if m < ref[-1][1] else get_setting(conn, 'location.overtime_every_min'))
+    return 'periodic' if last is None or now - last >= dt.timedelta(minutes=max(1, every)) else None
+
+
+def _lunch_time(conn, now: dt.datetime, schedule: Schedule) -> bool:
+    """Around the schedule's lunch break (from 30 min before it to its end), no break recorded yet today."""
+    win = de.lunch_window(schedule, now.date())
+    return bool(win) and win[0] - 30 <= now.hour * 60 + now.minute <= win[1] \
+        and len(de.day_segments(conn, now.date(), schedule).main) == 1
+
+
+def _out_to_lunch(conn, day: dt.date, schedule: Schedule) -> bool:
+    """At a lunch break (started from the tray or a notification) after a morning at the office."""
+    return at_lunch(conn, day, schedule) and de.day_segments(conn, day, schedule).main[0]['activity'] == 'office'
+
+
+def forget_positions(conn, day: dt.date) -> None:
+    """Readings are needed only on their day (the last time seen at the office): older ones are deleted, so no
+    trail of distances builds up in the database."""
+    with transaction(conn):
+        conn.execute("DELETE FROM event_log WHERE kind = 'geo' AND ts < ?", (day.isoformat(),))
+
+
+def _last_near(conn, day: dt.date) -> bool | None:
+    """The outcome of the day's latest decisive reading (None: none yet)."""
+    row = conn.execute("SELECT json_extract(payload, '$.near') FROM event_log WHERE kind = 'geo' AND ts LIKE ? AND "
+                       "json_extract(payload, '$.near') IS NOT NULL ORDER BY ts DESC LIMIT 1",
+                       (f'{day.isoformat()}%',)).fetchone()
+    return None if row is None else bool(row[0])
+
+
+def record_position(conn, now: dt.datetime, distance_m: float, accuracy_m: float = 0,
+                    schedule: Schedule | None = None, office: str | None = None, trip: bool = False) -> str | None:
+    """A position, `accuracy_m` its uncertainty, `distance_m` to the nearest office, named `office`; `trip`: far from
+    home and every office (see location.trip_km). With `schedule`, lunch breaks are told apart from leaving. Logged
+    as distance and outcome only, never coordinates. Returns:
+    'unsure': too imprecise to tell (see location.verdict): nothing changes, the caller checks again soon;
+    'located': today's hours to locate become Office (with the office's name) or Remote, confirmed by location;
+    'trip': located Remote, far from home and every office, no business trip today yet (the caller asks);
+    'away': clocked in at the office, away for the first time: the caller checks again soon (one reading can be off);
+    'left': away twice in a row (the caller asks whether you clocked out);
+    'lunch': the same around the lunch break, no break recorded yet (the caller offers to start one);
+    'back': at the office again during a lunch break (the caller offers to end it);
+    'arrived': clocked in remotely and at an office now (with `location.remote_days`): Office from now on."""
+    from clockedin.location import verdict
+    near = verdict(distance_m, accuracy_m, get_setting(conn, 'location.radius_m'))
+    forget_positions(conn, now.date())
+    before = _last_near(conn, now.date())
+    log(conn, 'geo', {'distance_m': round(distance_m), 'accuracy_m': round(accuracy_m), 'near': near}, at=now)
+    if near is None:
+        return 'unsure'
+    pending = to_locate(conn, now.date())
+    if pending:
+        on_trip = trip and not near and conn.execute("SELECT 1 FROM segment WHERE date = ? AND activity = 'trip'",
+                                                     (now.date().isoformat(),)).fetchone() is not None
+        with origin(conn, 'location'), transaction(conn):
+            for r in pending:
+                update_segment(conn, r['id'], activity='office' if near else 'trip' if on_trip else 'remote',
+                               place_source='location', site=office if near else None)
+        return 'trip' if trip and not near and not on_trip else 'located'
+    seg = open_segment(conn, now.date())
+    if seg is None:
+        return 'back' if near and schedule and _out_to_lunch(conn, now.date(), schedule) else None
+    if seg['activity'] == 'office' and not near:
+        if before is not False:
+            return 'away'
+        return 'lunch' if schedule and _lunch_time(conn, now, schedule) else 'left'
+    if seg['activity'] == 'remote' and near and get_setting(conn, 'location.remote_days'):
+        _split(conn, seg, hhmm(now.hour * 60 + now.minute), 'office', office)
+        return 'arrived'
+    return None
+
+
+def _split(conn, seg, at: str, activity: str, site: str | None = None) -> None:
+    """The running interval stops at `at` and a new one with `activity` (confirmed by location, at office `site`)
+    runs from there; all of it changes if it started at or after `at`."""
+    with origin(conn, 'location'), transaction(conn):
+        if to_min(at) <= to_min(seg['start']):
+            update_segment(conn, seg['id'], activity=activity, place_source='location', site=site)
+            return
+        update_segment(conn, seg['id'], end=at)
+        add_segment(conn, dt.date.fromisoformat(seg['date']), at, None, activity, seg['source'], status=seg['status'],
+                    place_source='location', site=site)
+
+
+def mark_trip(conn, day: dt.date) -> int:
+    """A business trip: the day's remote hours confirmed by location become trip hours. Returns how many."""
+    with origin(conn, 'location'), transaction(conn):
+        return conn.execute("UPDATE segment SET activity = 'trip', updated_at = datetime('now') WHERE date = ? AND "
+                            "activity = 'remote' AND place_source = 'location'", (day.isoformat(),)).rowcount
+
+
+def still_working(conn, now: dt.datetime, schedule: Schedule) -> str | None:
+    """Away from the office, not clocked out, still working: the time since you were last seen at the office is
+    Remote. If you left after the schedule end, the overtime is Remote from the schedule end. Returns that time."""
+    day = now.date()
+    seg = open_segment(conn, day)
+    if seg is None:
+        return None
+    left = last_near_time(conn, day) or hhmm(now.hour * 60 + now.minute)
+    ref = schedule_intervals(schedule.standard(day))
+    at = hhmm(ref[-1][1]) if ref and to_min(left) >= ref[-1][1] else left
+    _split(conn, seg, at, 'remote')
+    return at
 
 
 def last_near_time(conn, day: dt.date) -> str | None:
-    """'HH:MM' of the last sample near the office that day (departure by position)."""
+    """'HH:MM' of the last position near an office that day (departure by position)."""
     row = conn.execute("SELECT max(ts) FROM event_log WHERE kind = 'geo' AND ts LIKE ? AND "
                        "json_extract(payload, '$.near') = 1", (f'{day.isoformat()}%',)).fetchone()
     return row[0][11:16] if row and row[0] else None
@@ -300,7 +437,7 @@ def last_near_time(conn, day: dt.date) -> str | None:
 
 def departure_time(conn, now: dt.datetime) -> str:
     """Autofilled departure: exit time, or the last time seen at the office if the user chose that."""
-    if get_setting(conn, 'autofill.departure_from_location') and get_setting(conn, 'geolocation.enabled'):
+    if get_setting(conn, 'autofill.departure_from_location') and get_setting(conn, 'location.enabled'):
         seen = last_near_time(conn, now.date())
         if seen:
             return seen

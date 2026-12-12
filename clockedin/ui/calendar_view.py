@@ -234,6 +234,10 @@ class WeekView(QWidget):
         theme.icon(ACTIVITY_ICONS.get(seg['activity'], 'clock'), ink.name()).paint(
             p, QRectF(inner.left(), inner.top() + (line - icon_size) / 2, icon_size, icon_size).toRect())
         text_left = inner.left() + icon_size + 4
+        if seg.get('place_source') == 'location' and inner.width() > 3 * icon_size:  # confirmed by location
+            theme.icon('pin', ink.name()).paint(
+                p, QRectF(inner.right() - icon_size, inner.top() + (line - icon_size) / 2, icon_size, icon_size).toRect())
+            inner.setRight(inner.right() - icon_size - 2)
         bold = QFont(self.font())
         bold.setBold(True)
         p.setPen(QPen(ink))
@@ -291,7 +295,9 @@ class WeekView(QWidget):
         if hit:
             s = hit.segment
             self.setToolTip(f"{tr(ACTIVITIES.get(s['activity'], s['activity']))} · {s['start']}–{s['end'] or '…'}"
-                            f" · {s['source']} · {s['status']}" + (f"\n{s['note']}" if s['note'] else ''))
+                            f" · {s['source']} · {s['status']}"
+                            + (f" · {tr('Confirmed by your location')}" if s.get('place_source') == 'location' else '')
+                            + (f"\n{s['note']}" if s['note'] else ''))
         else:
             self.setToolTip(tr('Scroll to move through the day, Ctrl+scroll to zoom, double-click to add hours'))
 
