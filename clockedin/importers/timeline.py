@@ -52,15 +52,15 @@ def distance_m(lat, lon, lat0, lon0) -> float:
     return math.hypot((lat - lat0) * 111_000, (lon - lon0) * 111_000 * math.cos(math.radians(lat0)))
 
 
-def proposals(visits: list[Visit], conn, schedule: Schedule, calendar: Calendar, office: tuple[float, float],
+def proposals(visits: list[Visit], conn, schedule: Schedule, calendar: Calendar, offices: list[dict],
               radius_m: float, min_after_end: int) -> tuple[list[Proposal], dict[dt.date, str]]:
     """Working day: last office departure >= schedule end + min_after_end -> (end, departure).
-    Non-working day: office visits count entirely. Also returns the place per day: 'In sede' if any office
-    visit, else 'Remoto' (days with Timeline data only)."""
+    Non-working day: office visits count entirely. A visit near any of `offices` is at the office. Also returns
+    the place per day: 'In sede' if any office visit, else 'Remoto' (days with Timeline data only)."""
     at_office: dict[dt.date, list[Visit]] = {}
     places: dict[dt.date, str] = {}
     for v in visits:
-        near = distance_m(v.lat, v.lon, *office) < radius_m
+        near = any(distance_m(v.lat, v.lon, o['lat'], o['lon']) < radius_m for o in offices)
         places[v.start.date()] = 'In sede' if near or places.get(v.start.date()) == 'In sede' else 'Remoto'
         if near:
             at_office.setdefault(v.start.date(), []).append(v)
@@ -82,27 +82,28 @@ def proposals(visits: list[Visit], conn, schedule: Schedule, calendar: Calendar,
 
 
 def analyse(conn, path: Path, schedule: Schedule, calendar: Calendar):
-    lat, lon = get_setting(conn, 'office.lat'), get_setting(conn, 'office.lon')
-    if lat is None or lon is None:
-        raise ValueError('set the office position in Settings first')
+    from clockedin.location import offices
+    places_of_work = offices(conn)
+    if not places_of_work:
+        raise ValueError('add your office in Settings → Location first')
     visits = read_visits(path, local_tz(conn))
-    props, places = proposals(visits, conn, schedule, calendar, (lat, lon), get_setting(conn, 'office.timeline_radius_m'),
+    props, places = proposals(visits, conn, schedule, calendar, places_of_work, get_setting(conn, 'office.timeline_radius_m'),
                               get_setting(conn, 'import.timeline.min_after_end_min'))
     stats = {'visits': len(visits), 'from': visits[0].start.date() if visits else None,
              'to': visits[-1].start.date() if visits else None}
     return props, places, stats
 
 
-def apply_places(conn, places: dict[dt.date, str], schedule: Schedule, calendar: Calendar, now: dt.date) -> int:
-    """Fill the place of past working days where it is still empty. Returns the days changed."""
-    from clockedin import day_edit as de
-    from clockedin.db import transaction
+def apply_places(conn, places: dict[dt.date, str], now: dt.date) -> int:
+    """Office / Remote from the visits for the hours Autofill guessed on past days (hours typed, imported or confirmed
+    by location keep theirs). Returns the days changed."""
+    from clockedin.db import origin, transaction
     n = 0
-    with transaction(conn):
+    with origin(conn, 'import:timeline'), transaction(conn):
         for day, place in sorted(places.items()):
-            row = conn.execute('SELECT kind, luogo FROM day WHERE date = ?', (day.isoformat(),)).fetchone()
-            kind = row['kind'] if row else default_kind(day, schedule, calendar)
-            if day <= now and kind == 'workday' and not (row and row['luogo']):
-                de._upsert_day(conn, day, schedule, calendar, luogo=place, luogo_source='timeline')
-                n += 1
+            activity = 'office' if place == 'In sede' else 'remote'
+            if day <= now:
+                n += conn.execute("UPDATE segment SET activity = ?, updated_at = datetime('now') WHERE date = ? AND "
+                                  "source = 'autofill' AND place_source IS NULL AND activity IN ('office', 'remote') "
+                                  'AND activity != ?', (activity, day.isoformat(), activity)).rowcount > 0
     return n

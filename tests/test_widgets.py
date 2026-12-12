@@ -87,3 +87,55 @@ def test_time_typing_and_steps(qapp):
     t.setFocus()
     QTest.keyClicks(t, '930')
     assert t.text() == '09:30' and t.value() == '09:30'
+
+
+def test_map_picker(qapp):
+    from PySide6.QtCore import QPointF
+    from clockedin.ui import map_picker as mp
+    x, y = mp.to_world(45.4642, 9.19, 15)
+    lat, lon = mp.to_latlon(x, y, 15)
+    assert abs(lat - 45.4642) < 1e-9 and abs(lon - 9.19) < 1e-9
+    assert mp.parse_results(b'[{"display_name": "Milano", "lat": "45.46", "lon": "9.19"}]') == [('Milano', 45.46, 9.19)]
+    d = mp.MapPicker()  # never shown: no tile is requested
+    assert d.value() is None and not d.ok.isEnabled()
+    d.show_results([('Duomo, Milano', 45.4641, 9.1919)])  # one result: chosen at once
+    assert d.value() == (45.4641, 9.1919) and d.ok.isEnabled() and d.map.zoom == 17
+
+    class Click:
+        def __init__(self, x, y):
+            self.p = QPointF(x, y)
+
+        def position(self):
+            return self.p
+    d.map.resize(560, 380)
+    d.map.mousePressEvent(Click(280, 190))
+    d.map.mouseReleaseEvent(Click(280, 190))  # a click (no drag) on the centre: the pin goes there
+    lat, lon = d.value()
+    assert abs(lat - 45.4641) < 1e-4 and abs(lon - 9.1919) < 1e-4
+
+
+def test_position_fetch_runs_in_background_and_cancels(qapp):
+    import threading
+    from clockedin.location import Fix, LocationUnavailable
+    from clockedin.ui.widgets import LocationCheck
+    release = threading.Event()
+
+    def slow(timeout_s, cancel):  # Windows answering slowly: returns early when cancelled, like the real one
+        while not release.is_set():
+            if cancel.wait(0.01):
+                raise LocationUnavailable('cancelled')
+        return Fix(45.001, 9.0, 20)
+    c = LocationCheck(lambda: [{'name': 'HQ', 'lat': 45.0, 'lon': 9.0}], lambda: 500)
+    c.test.position = slow
+    c.test.button.click()  # returns at once: the window stays responsive
+    assert c.test.busy() and c.test.button.text() == 'Cancel' and 'Asking' in c.result.text()
+    c.test.button.click()  # Cancel
+    assert not c.test.busy() and c.result.text() == 'Cancelled.'
+    release.set()
+    for _ in range(20):
+        settle(qapp)
+    assert c.result.text() == 'Cancelled.'  # the cancelled answer is dropped
+    c.test.button.click()
+    while c.test.busy():
+        qapp.processEvents()
+    assert 'HQ' in c.result.text() and 'Office' in c.result.text()

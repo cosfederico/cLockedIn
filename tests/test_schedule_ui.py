@@ -93,13 +93,16 @@ def test_first_run_wizard(qapp):
     w.week.days[4].set_value([('09:00', '14:00')])
     w.country.set_code('fr')
     w.office.set_value(48.85, 2.35)
+    asked = []
+    w.check.run = lambda: asked.append(1)  # turning it on asks Windows for the position (and its permission)
     w.use_location.setChecked(True)
+    assert asked == [1]
     w.doc_lang.setCurrentIndex(w.doc_lang.findData('en'))
     w.save()
     s = load_schedule(conn)
     assert s.contract(dt.date(2026, 9, 25)) == [('09:00', '14:00')] and s.contract(dt.date(2026, 9, 26)) == []
     assert (db.get_setting(conn, 'user.surname'), db.get_setting(conn, 'holidays.country'),
-            db.get_setting(conn, 'office.lat'), db.get_setting(conn, 'geolocation.enabled'),
+            db.get_setting(conn, 'location.offices')[0]['lat'], db.get_setting(conn, 'location.enabled'),
             db.get_setting(conn, 'doc.language')) == ('LOVELACE', 'FR', 48.85, True, 'en')
     w2 = FirstRunWizard(db.connect())
     w2.office.set_value(48.85, None)  # half a position is no position

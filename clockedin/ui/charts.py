@@ -12,18 +12,19 @@ from clockedin.model import fmt_hours
 from clockedin.ui import theme
 
 
-def _nice_step(span: float, ticks: int = 4) -> float:
-    """A round step in minutes (whole hours, 2, 5, 10, 20, 50 h…) giving about `ticks` grid lines."""
-    for hours in (1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000):
-        if span / (hours * 60) <= ticks:
-            return hours * 60
+def _nice_step(span: float, ticks: int = 4, unit: int = 60) -> float:
+    """A round step (1, 2, 5, 10, 20, 50… units; minutes by default, so whole hours) giving about `ticks` grid
+    lines."""
+    for n in (1, 2, 5, 10, 20, 25, 50, 100, 200, 250, 500, 1000):
+        if span / (n * unit) <= ticks:
+            return n * unit
     return span / ticks
 
 
 class BarChart(QWidget):
     """One bar per category (minutes), optionally a marker per bar (e.g. the contract) and signed values
     (bars above the line in chart_a, below in chart_b). With `over`, the part of a bar above its marker is drawn in
-    that colour, so what goes beyond the contract stands out."""
+    that colour, so what goes beyond the contract stands out. With `stack`, more values sit on top of each bar."""
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -31,17 +32,22 @@ class BarChart(QWidget):
         self.over: str | None = None
         self.colors = ('chart_a', 'chart_b')
         self.tips: list[str] = []
+        self.stack: list[tuple[list[int], str]] = []
+        self.unit, self.fmt = 60, fmt_hours
         self.setMinimumHeight(220)
         self.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Fixed)
         self.setMouseTracking(True)
 
     def set_data(self, labels: list[str], values: list[int], markers: list[int] | None = None, signed: bool = False,
                  legend: list[tuple[str, str, str]] | None = None, tips: list[str] | None = None,
-                 over: str | None = None, colors: tuple[str, str] = ('chart_a', 'chart_b')) -> None:
+                 over: str | None = None, colors: tuple[str, str] = ('chart_a', 'chart_b'),
+                 stack: list[tuple[list[int], str]] | None = None, unit: int = 60, fmt=fmt_hours) -> None:
         """legend: (text, 'bar' or 'line', colour token). tips: hover text per bar. over: colour token for the part of
-        a bar above its marker. colors: tokens for positive and negative bars."""
+        a bar above its marker. colors: tokens for positive and negative bars. stack: layers (values, colour token)
+        drawn on top of the bars, in order. unit and fmt: the axis step unit and labels (minutes as hours by default;
+        1 and str for counts)."""
         self.labels, self.values, self.markers, self.signed, self.over = labels, values, markers, signed, over
-        self.colors = colors
+        self.colors, self.stack, self.unit, self.fmt = colors, stack or [], unit, fmt
         self.legend, self.tips = legend or [], tips or []
         self.update()
 
@@ -49,10 +55,13 @@ class BarChart(QWidget):
         return QRectF(48, 30 if self.legend else 10, self.width() - 56, self.height() - (30 if self.legend else 10) - 24)
 
     def _range(self) -> tuple[float, float, float]:
-        vals = list(self.values) + list(self.markers or [])
+        vals = list(self.values) + list(self.markers or []) + [self._top(i) for i in range(len(self.values))]
         hi, lo = max(vals + [0]), min(vals + [0])
-        step = _nice_step(max(hi - lo, 60))
+        step = _nice_step(max(hi - lo, self.unit), unit=self.unit)
         return (lo // step) * step if lo < 0 else 0, -(-hi // step) * step if hi > 0 else step, step
+
+    def _top(self, i: int) -> int:
+        return self.values[i] + sum(layer[i] for layer, _ in self.stack)
 
     def _slot(self, i: int, plot: QRectF) -> QRectF:
         w = plot.width() / max(1, len(self.values))
@@ -75,7 +84,7 @@ class BarChart(QWidget):
             p.drawLine(QPointF(plot.left(), y(v)), QPointF(plot.right(), y(v)))
             p.setPen(theme.color('muted'))
             p.drawText(QRectF(0, y(v) - 8, plot.left() - 6, 16), Qt.AlignRight | Qt.AlignVCenter,
-                       fmt_hours(int(v), signed=self.signed and v != 0))
+                       self.fmt(int(v), signed=True) if self.signed and v != 0 else self.fmt(int(v)))
             v += step
         for i, value in enumerate(self.values):
             slot = self._slot(i, plot)
@@ -83,7 +92,18 @@ class BarChart(QWidget):
             x = slot.center().x() - width / 2
             color = theme.color(self.colors[1] if self.signed and value < 0 else self.colors[0])
             split = self.markers[i] if self.over and self.markers and value > self.markers[i] > 0 else None
-            if split is None:
+            if self._top(i) > value:  # stacked layers, a 2px surface gap between them, the topmost one rounded
+                parts = [(value, color)] + [(layer[i], theme.color(token)) for layer, token in self.stack]
+                parts = [(n, c) for n, c in parts if n]
+                base = 0
+                for k, (n, c) in enumerate(parts):
+                    gap = 2 if k else 0
+                    if k == len(parts) - 1:
+                        self._bar(p, x, width, y(base + n), y(base) - gap, c)
+                    else:
+                        p.fillRect(QRectF(x, y(base + n), width, y(base) - gap - y(base + n)), c)
+                    base += n
+            elif split is None:
                 self._bar(p, x, width, y(value), y(0), color)
             else:  # up to the marker in the main colour, the rest in `over`, a 2px surface gap between them
                 p.fillRect(QRectF(x, y(split), width, y(0) - y(split)), color)

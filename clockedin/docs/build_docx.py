@@ -14,7 +14,7 @@ from docx.oxml import OxmlElement
 from docx.oxml.ns import qn
 from docx.shared import Cm, Pt, RGBColor
 
-from clockedin.db import DEFAULT_SETTINGS, get_setting, today
+from clockedin.db import DEFAULT_SETTINGS, day_places, get_setting, today
 from clockedin.docs.labels import LABELS, labels
 from clockedin.fmt import Formats, formats
 from clockedin.model import DAY, Interval, fmt_hours, subtract, to_interval, total, union
@@ -45,11 +45,18 @@ class Seg:
 class DayView:
     date: dt.date
     kind: str
-    luogo: str | None
+    luogo: str | None  # 'In sede' / 'Remoto' / 'Ibrido' / 'Trasferta': what the day's hours say (never stored)
     permessi: int
     segments: list[Seg]
     figures: DayFigures
     future: bool  # today or later: the Real doc shows no work yet (§2.5)
+    located: bool = False  # the place was confirmed by a location check
+    site: str | None = None  # the office's name, when known and chosen to be shown (location.show_site)
+
+    def place(self, lab: dict = IT) -> str:
+        """The LUOGO text: 'In sede · HQ' with the office's name."""
+        text = lab['places'].get(self.luogo, self.luogo or '')
+        return f'{text} · {self.site}' if text and self.site else text
 
     @property
     def worked(self) -> list[Interval]:
@@ -65,6 +72,7 @@ def load_month(conn, year: int, month: int, schedule: Schedule, calendar: Calend
                           ' AND "end" IS NOT NULL ORDER BY date, start', rng):
         segs.setdefault(s['date'], []).append(Seg(s['start'], s['end'], s['activity'], s['note'],
                                                   bool(s['note_private']), s['source'], s['evidence']))
+    places, sites = day_places(conn, first, last), get_setting(conn, 'location.show_site')
     out = []
     for n in range(last.day):
         date = first + dt.timedelta(days=n)
@@ -73,7 +81,9 @@ def load_month(conn, year: int, month: int, schedule: Schedule, calendar: Calend
         permessi = d['permessi_min'] if d else 0
         day_segs = segs.get(key, [])
         fig = day_figures(date, kind, [(s.start, s.end) for s in day_segs], permessi, schedule)
-        out.append(DayView(date, kind, d['luogo'] if d else None, permessi, day_segs, fig, date >= now))
+        p = places.get(key)
+        out.append(DayView(date, kind, p and p.place, permessi, day_segs, fig, date >= now, bool(p and p.located),
+                           p.site if p and sites else None))
     return out
 
 
@@ -171,7 +181,7 @@ def contract_rows(views: list[DayView], schedule: Schedule, f: Formats = Formats
     kinds = lab['kind_labels']
     body = []
     for v in views:
-        date, luogo = f.d(v.date), lab['places'].get(v.luogo, v.luogo or '')
+        date, luogo = f.d(v.date), v.place(lab)
         if v.kind in FULL_ABSENCE and v.kind != 'permesso_full':
             body.append(Row([Cell(date), Cell(kinds[v.kind], span=7)]))
             continue
@@ -202,7 +212,7 @@ def real_rows(views: list[DayView], schedule: Schedule, f: Formats = Formats(), 
     kinds = lab['kind_labels']
     body = []
     for v in views:
-        date, luogo = f.d(v.date), lab['places'].get(v.luogo, v.luogo or '')
+        date, luogo = f.d(v.date), v.place(lab)
         worked = [] if v.future else v.worked
         if v.kind in FULL_ABSENCE and not worked:
             if v.kind == 'permesso_full':
@@ -433,7 +443,7 @@ def build_detail(conn, year: int, month: int, variant: str = 'employer', now: dt
         names = ' — '.join(ctx.schedule.shown_variations(v.date))
         heading = (f'{fm.d(v.date)} ({lab['weekdays'][v.date.weekday()]}) — {lab['extra']} '
                    f'{fmt_hours(v.figures.extra, signed=True)} ({lab['real_minus_contract']}) — {lab['kind_names'][v.kind]}'
-                   + (f" / {lab['places'].get(v.luogo, v.luogo)}" if v.luogo else '') + (f' — {names}' if names else ''))
+                   + (f" / {v.place(lab)}" if v.luogo else '') + (f' — {names}' if names else ''))
         d.add_paragraph(heading, style='Heading 2')
         table_rows = [Row(_cells(*head), 'header')]
         for r in rows:

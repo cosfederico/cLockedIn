@@ -20,13 +20,14 @@ from clockedin.importers import legacy_import as li
 from clockedin.fmt import DATE_FORMATS, Formats, formats
 from clockedin.i18n import APP_LANGUAGES
 from clockedin.model import fmt_hours
-from clockedin.ui.widgets import CountryBox, DateField, PositionField, Switch, TimeEdit
+from clockedin.ui.widgets import CountryBox, DateField, LocationCheck, PositionField, Switch, TimeEdit
 from clockedin.ui.translator import tr_error
 
-ACTIVITIES = {'office': N_('Office'), 'remote': N_('Remote'), 'phone_call': N_('Phone call'),
-              'in_person_meeting': N_('In-person meeting'), 'online_meeting': N_('Online meeting')}
-ACTIVITY_ICONS = {'office': 'work', 'remote': 'home', 'phone_call': 'phone', 'in_person_meeting': 'people',
-                  'online_meeting': 'video'}
+ACTIVITIES = {'office': N_('Office'), 'remote': N_('Remote'), 'trip': N_('Business trip'),
+              'phone_call': N_('Phone call'), 'in_person_meeting': N_('In-person meeting'),
+              'online_meeting': N_('Online meeting')}
+ACTIVITY_ICONS = {'office': 'work', 'remote': 'home', 'trip': 'plane', 'phone_call': 'phone',
+                  'in_person_meeting': 'people', 'online_meeting': 'video'}
 
 
 def time_field(conn, text: str = '') -> TimeEdit:
@@ -109,6 +110,11 @@ class SegmentDialog(QDialog):
         info.addWidget(self.preview)
         info.addStretch()
         if segment:
+            if segment['place_source'] == 'location':
+                pin = QLabel()
+                pin.setPixmap(theme.icon('pin', 'accent', 16).pixmap(16, 16))
+                pin.setToolTip(self.tr('Confirmed by your location'))
+                info.addWidget(pin)
             info.addWidget(caption(f"{segment['source']} · {segment['status']}"))
         lay.addLayout(info)
         lay.addWidget(_buttons(self))
@@ -134,6 +140,12 @@ class SegmentDialog(QDialog):
             self.duration.setText('')
 
     def accept(self):
+        seg, activity = self.segment, self.activity.currentData()
+        if seg and seg['place_source'] == 'location' and activity != seg['activity'] and QMessageBox.question(
+                self, self.windowTitle(), self.tr('Your location confirmed this interval as {place}. Change it '
+                                                  'anyway?').format(place=self.tr(ACTIVITIES[seg['activity']]))
+        ) != QMessageBox.Yes:
+            return
         try:
             start, end = self.start.value(), self.end.value()
             if self.segment:
@@ -407,9 +419,11 @@ class ImportDialog(QDialog):
 
 
 class SettingsDialog(QDialog):
-    def __init__(self, conn, parent=None):
+    def __init__(self, conn, parent=None, page: str | None = None):
+        """page: key of the page to open on (e.g. 'location')."""
         super().__init__(parent)
         self.conn = conn
+        self.checks, self.spins, self.page_keys = {}, {}, {}
         self.setWindowTitle(self.tr('Settings'))
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 0, 12)
@@ -438,8 +452,26 @@ class SettingsDialog(QDialog):
         form.addRow(self.tr('Surname'), self.surname)
         self.country = CountryBox(get_setting(conn, 'holidays.country'))
         form.addRow(self.tr('Public holidays'), self.country)
-        self.office = PositionField(get_setting(conn, 'office.lat'), get_setting(conn, 'office.lon'))
-        form.addRow(self.tr('Office position'), self.office)
+        head = QLabel(self.tr('Meal vouchers'))
+        head.setObjectName('H2')
+        form.addRow(head)
+        vouchers = self._check('vouchers.enabled', self.tr('Count my meal vouchers'),
+                               self.tr('Days that earn one, per month, in the timesheet and the hours report'))
+        office_only = self._check('vouchers.office_only', self.tr('Only days at the office'),
+                                  self.tr('Days with office hours (hybrid days too); not remote or business-trip days'))
+        text, hours = self._spin('vouchers.min_hours', self.tr('Worked at least'), low=0, high=12, suffix=' h')
+        hours.setToolTip(self.tr('Hours worked that day; 0: any'))
+        form.addRow(vouchers)
+        for widgets in ((office_only,), (QLabel(text), hours)):  # the rules, indented under the switch
+            rule = QWidget()
+            lay = QHBoxLayout(rule)
+            lay.setContentsMargins(24, 0, 0, 0)
+            for w in widgets:
+                lay.addWidget(w)
+            lay.addStretch()
+            rule.setEnabled(vouchers.isChecked())
+            vouchers.toggled.connect(rule.setEnabled)
+            form.addRow(rule)
         docs = self.tab(self.tr('Documents'), 'document')
         docs.addRow(self.tr('Archive folder'), self._with_browse(self.archive, folder=True))
         docs.addRow(self.tr('LibreOffice (soffice.exe)'), self._with_browse(self.soffice, folder=False))
@@ -473,26 +505,24 @@ class SettingsDialog(QDialog):
         look.addRow(self.tr('Date format'), self.date_format)
         look.addRow(self.tr('Time format'), self.time_format)
         form = self.tab(self.tr('Background'), 'clock')
-        self.checks = {}
         for key, label, tip in (
                 ('autostart', 'Start with Windows', 'Starts in the tray when you sign in'),
                 ('autofill.enabled', 'Autofill times',
                  'Clock-in = first start of the day, clock-out = when you quit; marked for you to check'),
                 ('autofill.departure_on_shutdown', 'Clock out at shutdown',
-                 'Windows shuts down before you clock out: that time becomes the clock-out'),
-                ('geolocation.enabled', 'Place from location',
-                 'Office or remote, from your position; only the decision is kept, never the position'),
-                ('autofill.departure_from_location', 'Clock-out from location',
-                 'Autofilled clock-out = the last time you were near the office')):
+                 'Windows shuts down before you clock out: that time becomes the clock-out')):
             form.addRow(self._check(key, self.tr(label), self.tr(tip)))
+        self._location_tab()
         self._notifications_tab()
         self._agent_tab()
         box = _buttons(self)
         box.setContentsMargins(12, 0, 12, 0)
         outer.addWidget(box)
         self.resize(860, 620)
+        if page in self.page_keys:
+            self.nav.setCurrentRow(self.page_keys[page])
 
-    def tab(self, title: str, icon: str) -> QFormLayout:
+    def tab(self, title: str, icon: str, key: str | None = None) -> QFormLayout:
         """A category: an entry in the list on the left, a form on the right."""
         from clockedin.ui import theme
         page = QWidget()
@@ -513,6 +543,8 @@ class SettingsDialog(QDialog):
         self.pages.addWidget(scroll)
         QListWidgetItem(theme.icon(icon, 'muted', 20), title, self.nav)
         self.nav.setCurrentRow(0)
+        if key:
+            self.page_keys[key] = self.nav.count() - 1
         return form
 
     def _check(self, key: str, text: str, tip: str = '') -> Switch:
@@ -522,18 +554,139 @@ class SettingsDialog(QDialog):
         self.checks[key] = box
         return box
 
+    def _spin(self, key, text, low=1, high=240, suffix=' min') -> tuple[str, QSpinBox]:
+        box = QSpinBox()
+        box.setRange(low, high)
+        box.setSuffix(suffix)
+        box.setValue(get_setting(self.conn, key))
+        self.spins[key] = box
+        return text, box
+
+    def _location_tab(self):
+        """Office or Remote from the position: at clock-in, then while clocked in (plan §8.8)."""
+        from PySide6.QtWidgets import QToolButton
+        form = self.tab(self.tr('Location'), 'pin', 'location')
+        intro = QLabel(self.tr('cLockedIn can tell from your position whether you work at the office or remotely, '
+                               'and mark your hours Office or Remote. Your position is never saved: the app only '
+                               'measures how far you are from your offices and keeps the result.'))
+        intro.setWordWrap(True)
+        form.addRow(intro)
+        on = self._check('location.enabled', self.tr('Use my location to set Office or Remote'),
+                         self.tr('Checked when you clock in: at start, from the tray, when you enter the clock-in '
+                                 'time or autofill today'))
+        form.addRow(on)
+        head = QLabel(self.tr('Offices'))
+        head.setObjectName('H2')
+        form.addRow(head)
+        holder = QWidget()
+        self.office_rows = QVBoxLayout(holder)
+        self.office_rows.setContentsMargins(0, 0, 0, 0)
+        self.offices: list[tuple[QWidget, QLineEdit, PositionField]] = []
+
+        def add_office(o: dict):
+            row = QWidget()  # name and remove on top, the position below
+            lay = QGridLayout(row)
+            lay.setContentsMargins(0, 0, 0, 6)
+            name = QLineEdit(o.get('name', ''))
+            name.setPlaceholderText(self.tr('Office'))
+            name.setMaximumWidth(220)
+            pos = PositionField(o.get('lat'), o.get('lon'))
+            remove = QToolButton()
+            remove.setText('✕')
+            remove.setToolTip(self.tr('Remove this office'))
+            entry = (row, name, pos)
+
+            def drop():
+                self.offices.remove(entry)
+                row.setParent(None)
+                row.deleteLater()
+            remove.clicked.connect(drop)
+            lay.addWidget(name, 0, 0, Qt.AlignLeft)
+            lay.addWidget(remove, 0, 1)
+            lay.addWidget(pos, 1, 0, 1, 2)
+            self.office_rows.insertWidget(len(self.offices), row)  # above 'Add office'
+            self.offices.append(entry)
+        for o in get_setting(self.conn, 'location.offices') or []:
+            add_office(o)
+        if not self.offices:
+            add_office({})
+        add = QPushButton(self.tr('Add office'))
+        add.clicked.connect(lambda: add_office({}))
+        self.office_rows.addWidget(add, 0, Qt.AlignLeft)
+        form.addRow(holder)
+        text, radius = self._spin('location.radius_m', self.tr('At the office within'), low=50, high=5000, suffix=' m')
+        form.addRow(text, self._left(radius))
+        form.addRow(self._check('location.show_site', self.tr("Show the office's name in Place"),
+                                self.tr('e.g. "Office · HQ" in the timesheet and the documents, when the location '
+                                        'found you there')))
+        head = QLabel(self.tr('Business trips'))
+        head.setObjectName('H2')
+        form.addRow(head)
+        home = get_setting(self.conn, 'location.home') or {}
+        self.home = PositionField(home.get('lat'), home.get('lon'))
+        self.home.setToolTip(self.tr('Saved on this computer only, like the offices'))
+        form.addRow(QLabel(self.tr('Home (optional)')))
+        form.addRow(self.home)
+        text, km = self._spin('location.trip_km', self.tr('Business trip beyond'), low=5, high=1000, suffix=' km')
+        km.setToolTip(self.tr('Farther than this from home and every office, on a working day, the app asks: '
+                              'business trip today?'))
+        form.addRow(text, self._left(km))
+        head = QLabel(self.tr('While clocked in'))
+        head.setObjectName('H2')
+        form.addRow(head)
+        periodic = self._check('location.periodic', self.tr('Check again'),
+                               self.tr('Notices when you leave the office without clocking out, and asks'))
+        row = QWidget()
+        lay = QHBoxLayout(row)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(periodic)
+        lay.addStretch()
+        for label, box in (self._spin('location.every_min', self.tr('every'), low=5),
+                           self._spin('location.overtime_every_min', self.tr('after the schedule end every'))):
+            for w in (QLabel(label), box):
+                lay.addWidget(w)
+                w.setEnabled(periodic.isChecked())
+                periodic.toggled.connect(w.setEnabled)
+        form.addRow(row)
+        remote = self._check('location.remote_days', self.tr('Also on remote days'),
+                             self.tr('Notices when you reach the office later: Office from then on'))
+        remote.setEnabled(periodic.isChecked())
+        periodic.toggled.connect(remote.setEnabled)
+        form.addRow(remote)
+        form.addRow(self._check('autofill.departure_from_location', self.tr('Clock-out from location'),
+                                self.tr('Autofilled clock-out = the last time you were near the office')))
+        head = QLabel(self.tr('Test'))
+        head.setObjectName('H2')
+        form.addRow(head)
+        form.addRow(LocationCheck(self._office_values, lambda: self.spins['location.radius_m'].value()))
+
+    @staticmethod
+    def _left(w: QWidget) -> QWidget:
+        """`w` at its natural width, not stretched across the form."""
+        row = QWidget()
+        lay = QHBoxLayout(row)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(w)
+        lay.addStretch()
+        return row
+
+    def _office_values(self) -> list[dict]:
+        """The offices as typed; ValueError for one without a position."""
+        out = []
+        for _, name, pos in self.offices:
+            lat, lon = pos.value()
+            if lat is None:
+                if name.text().strip():
+                    raise ValueError(self.tr('Set the position of {office}, or remove it.').format(
+                        office=name.text().strip()))
+                continue
+            out.append({'name': name.text().strip() or self.tr('Office'), 'lat': lat, 'lon': lon})
+        return out
+
     def _notifications_tab(self):
         """Every reminder and every window the app opens on its own."""
         form = self.tab(self.tr('Notifications'), 'bell')
-        self.spins = {}
-
-        def spin(key, text, low=1, high=240, suffix=' min'):
-            box = QSpinBox()
-            box.setRange(low, high)
-            box.setSuffix(suffix)
-            box.setValue(get_setting(self.conn, key))
-            self.spins[key] = box
-            return text, box
+        spin = self._spin
 
         master = self._check('reminders.enabled', self.tr('Enable notifications'))
         form.addRow(master)
@@ -644,7 +797,16 @@ class SettingsDialog(QDialog):
         return w
 
     def accept(self):
-        country, office = self.country.code(), self.office.value()
+        country = self.country.code()
+        try:
+            offices = self._office_values()
+        except ValueError as e:
+            QMessageBox.warning(self, self.windowTitle(), str(e))
+            return
+        if self.checks['location.enabled'].isChecked() and not offices:
+            QMessageBox.warning(self, self.windowTitle(), self.tr('Add the position of your office to use your '
+                                                                  'location.'))
+            return
         soffice = self.soffice.text().strip() or None
         if soffice and not find_soffice(soffice):
             QMessageBox.warning(self, self.windowTitle(), self.tr('LibreOffice not found at that path.'))
@@ -657,7 +819,9 @@ class SettingsDialog(QDialog):
                            ('display.theme', self.theme.currentData()),
                            ('app.language', self.app_language.currentData()),
                            ('doc.language', self.doc_language.currentData()),
-                           ('office.lat', office[0]), ('office.lon', office[1]),
+                           ('location.offices', offices),
+                           ('location.home', dict(zip(('lat', 'lon'), self.home.value()))
+                            if self.home.value()[0] is not None else None),
                            *((k, box.isChecked()) for k, box in self.checks.items()),
                            *((k, box.value()) for k, box in self.spins.items()),
                            ('agent.provider', self.provider.currentData()),

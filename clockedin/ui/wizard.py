@@ -12,7 +12,7 @@ from clockedin.docs.pdf import find_soffice
 from clockedin.i18n import APP_LANGUAGES
 from clockedin.ui.schedule_dialog import BaseWeek
 from clockedin.ui.translator import tr_error
-from clockedin.ui.widgets import CountryBox, PositionField, Switch
+from clockedin.ui.widgets import CountryBox, LocationCheck, PositionField, Switch
 
 STANDARD = {d: [('09:00', '13:00'), ('14:00', '18:00')] for d in range(5)}
 
@@ -66,15 +66,28 @@ class FirstRunWizard(QWizard):
         p.form.addRow(lay)
         self.addPage(p)
 
-        p = Page(self.tr('Holidays and office'))
+        p = Page(self.tr('Public holidays'))
         self.country = CountryBox(system_country())
-        self.office = PositionField()
-        self.use_location = Switch(self.tr('Place from location'))
-        self.use_location.setToolTip(self.tr('Office or remote, from your position; only the decision is kept, '
-                                             'never the position'))
         p.form.addRow(self.tr('Public holidays (country)'), self.country)
-        p.form.addRow(self.tr('Office position (optional)'), self.office)
+        self.addPage(p)
+
+        p = Page(self.tr('Location'))
+        about = QLabel(self.tr('cLockedIn can tell from your position whether you work at the office or remotely, and '
+                               'mark your hours Office or Remote. Your position is never saved: the app only measures '
+                               'how far you are from your office and keeps the result. Optional: you can turn it on '
+                               'later in Settings → Location.'))
+        about.setWordWrap(True)
+        p.form.addRow(about)
+        self.location_page = p
+        self.use_location = Switch(self.tr('Use my location to set Office or Remote'))
+        self.office = PositionField()
+        self.check = LocationCheck(lambda: [{'name': self.tr('the office'), 'lat': lat, 'lon': lon}
+                                            for lat, lon in [self.office.value()] if lat is not None],
+                                   lambda: get_setting(conn, 'location.radius_m'))
+        self.use_location.toggled.connect(lambda on: on and self.check.run())  # Windows asks for permission now
         p.form.addRow('', self.use_location)
+        p.form.addRow(self.tr('Office position'), self.office)
+        p.form.addRow('', self.check)
         self.addPage(p)
 
         p = Page(self.tr('Documents and reminders'))
@@ -108,6 +121,9 @@ class FirstRunWizard(QWizard):
                 raise ValueError(self.tr('The week needs at least one working day.'))
             if self.currentPage() is self.page(2):
                 self.week.value()
+            if self.currentPage() is self.location_page and self.use_location.isChecked() \
+                    and self.office.value()[0] is None:
+                raise ValueError(self.tr('Set the office position (map or current position), or turn location off.'))
         except ValueError as e:
             QMessageBox.warning(self, self.windowTitle(), tr_error(e))
             return False
@@ -124,8 +140,9 @@ class FirstRunWizard(QWizard):
                                ('user.first_name', self.first.text().strip()),
                                ('user.surname', self.surname.text().strip()),
                                ('holidays.country', self.country.code()),
-                               ('office.lat', lat), ('office.lon', lon),
-                               ('geolocation.enabled', self.use_location.isChecked() and lat is not None),
+                               ('location.offices', [] if lat is None else
+                                [{'name': self.tr('Office'), 'lat': lat, 'lon': lon}]),
+                               ('location.enabled', self.use_location.isChecked() and lat is not None),
                                ('archive.root', self.archive.text().strip() or None),
                                *((k, b.isChecked()) for k, b in self.checks.items())):
                 set_setting(self.conn, key, value)

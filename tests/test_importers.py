@@ -101,8 +101,8 @@ def timeline_file(path, visits):
 
 def test_timeline_rules(ctx, tmp_path):
     conn, s, cal = ctx
-    db.set_setting(conn, 'office.lat', 45.0)
-    db.set_setting(conn, 'office.lon', 9.0)
+    db.set_setting(conn, 'location.offices', [{'name': 'Far away', 'lat': 40.0, 'lon': 12.0},
+                                              {'name': 'HQ', 'lat': 45.0, 'lon': 9.0}])  # near any = office
     near, far = (45.0012, 9.0), (45.01, 9.0)  # ~130 m and ~1.1 km
     thu, fri = dt.date(2026, 6, 18), dt.date(2026, 6, 19)
     f = timeline_file(tmp_path / 't.json', [
@@ -115,10 +115,16 @@ def test_timeline_rules(ctx, tmp_path):
     assert stats['visits'] == 4
     assert [(p.date.day, *hm(p)) for p in props] == [(17, '18:00', '18:12'), (20, '10:00', '12:30')]
     assert places == {WED: 'In sede', thu: 'In sede', fri: 'Remoto', SAT: 'In sede'}
-    de.set_luogo(conn, thu, 'Remoto', s, cal)  # manual place wins
-    assert timeline.apply_places(conn, places, s, cal, NOW) == 2  # Wed, Fri (Sat is not a working day)
-    luogo = {r['date']: r['luogo'] for r in conn.execute('SELECT date, luogo FROM day')}
-    assert luogo == {'2026-06-17': 'In sede', '2026-06-18': 'Remoto', '2026-06-19': 'Remoto'}
+    de.autofill(conn, [WED, thu, fri], s, NOW)  # guessed: office
+    db.add_segment(conn, fri, '20:00', '21:00', 'office', 'manual', now=NOW)  # typed: kept
+    seg = conn.execute('SELECT id FROM segment WHERE date = ? ORDER BY start', (thu.isoformat(),)).fetchone()
+    de.edit_segment(conn, seg['id'], '09:00', '13:00', 'remote', '', False)  # changed by hand: kept
+    assert timeline.apply_places(conn, places, NOW) == 1  # Fri; Wed and Thu were already office
+    acts = {(r['date'], r['start']): r['activity'] for r in conn.execute('SELECT * FROM segment')}
+    assert acts == {('2026-06-17', '09:00'): 'office', ('2026-06-17', '14:00'): 'office',
+                    ('2026-06-18', '09:00'): 'remote', ('2026-06-18', '14:00'): 'office',
+                    ('2026-06-19', '09:00'): 'remote', ('2026-06-19', '14:00'): 'remote',
+                    ('2026-06-19', '20:00'): 'office'}
 
 
 def test_timeline_needs_office_and_valid_file(ctx, tmp_path):
@@ -126,8 +132,7 @@ def test_timeline_needs_office_and_valid_file(ctx, tmp_path):
     f = timeline_file(tmp_path / 't.json', [])
     with pytest.raises(ValueError, match='office'):
         timeline.analyse(conn, f, s, cal)
-    db.set_setting(conn, 'office.lat', 45.0)
-    db.set_setting(conn, 'office.lon', 9.0)
+    db.set_setting(conn, 'location.offices', [{'name': 'HQ', 'lat': 45.0, 'lon': 9.0}])
     (tmp_path / 'bad.json').write_text('{"x": 1}', encoding='utf-8')
     with pytest.raises(ValueError, match='Timeline'):
         timeline.analyse(conn, tmp_path / 'bad.json', s, cal)

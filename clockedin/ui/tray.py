@@ -276,7 +276,7 @@ class ReviewDialog(QDialog):
 
 class Controller(QObject):
     """Owns the tray, the timers and the quit/shutdown flow around the main window."""
-    position_found = Signal(object)  # (lat, lon) or LocationUnavailable, emitted from a worker thread
+    position_found = Signal(object)  # ((lat, lon) or LocationUnavailable, ids checked), from a worker thread
     toast_activated = Signal(str)  # argument of a clicked toast or toast button, emitted from a WinRT thread
 
     def __init__(self, app, conn, window, autostart_launch: bool = False, manage_autostart: bool = True,
@@ -284,6 +284,13 @@ class Controller(QObject):
         super().__init__()
         self.app, self.conn, self.win, self.clock, self.position = app, conn, window, clock, position
         self.geo_busy = False
+        self.geo_last: dt.datetime | None = None  # last location check
+        self.geo_failed: set = set()  # hours whose clock-in check failed: the periodic check retries them
+        self.geo_errors: set = set()  # (day, error) already notified
+        self.left_asked = None  # the running interval already asked about ('left the office?', 'out for lunch?')
+        self.back_asked: dt.date | None = None  # 'back from lunch?' asked (once a day: one lunch break a day)
+        self.trip_asked: dt.date | None = None  # 'business trip today?' asked
+        self.geo_recheck: dt.datetime | None = None  # check again then (a first reading away, or an imprecise one)
         self.position_found.connect(self._position_done)
         self.manage_autostart = manage_autostart
         self.reminders = bg.Reminders.from_settings(conn)
@@ -350,13 +357,14 @@ class Controller(QObject):
             app.installNativeEventFilter(self.watcher)
         self.timer = QTimer(self, interval=30_000, timeout=self.tick)
         self.missing_timer = QTimer(self, timeout=lambda: self.check_missing(popup=False))
-        self.geo_timer = QTimer(self, timeout=self.sample_position)
         self.startup(autostart_launch)
+        window.model.changed.connect(self.locate)  # a clock-in from the window (typed, autofill, day panel)
 
     # --- startup -----------------------------------------------------------------------------------------
     def startup(self, autostart_launch: bool):
         now = self.clock()
         bg.log(self.conn, 'launch', {'autostart': autostart_launch}, at=now)
+        bg.forget_positions(self.conn, now.date())
         self.apply_settings()
         self.ctx = self._ctx()
         if get_setting(self.conn, 'autofill.enabled'):
@@ -369,7 +377,7 @@ class Controller(QObject):
         self.win.go_today()
         self.timer.start()
         self.missing_timer.start()
-        self.sample_position()
+        self.locate()
         if get_setting(self.conn, 'reminders.missing_at_start'):
             self.check_missing(popup=True)
         self.tick()
@@ -385,11 +393,6 @@ class Controller(QObject):
         self.reminders.fired, self.reminders.not_today = fired, not_today
         self.ctx = self._ctx()
         self.missing_timer.setInterval(max(1, get_setting(self.conn, 'reminders.missing_every_min')) * 60_000)
-        self.geo_timer.setInterval(get_setting(self.conn, 'geolocation.interval_min') * 60_000)
-        if get_setting(self.conn, 'geolocation.enabled'):
-            self.geo_timer.start()
-        else:
-            self.geo_timer.stop()
         if self.manage_autostart:
             try:
                 autostart.set_enabled(bool(get_setting(self.conn, 'autostart')))
@@ -480,6 +483,7 @@ class Controller(QObject):
     # --- reminders -----------------------------------------------------------------------------------------
     def tick(self):
         self.refresh_icon()  # the day may have changed from the window too
+        self.locate()
         if not self._notifying():
             return
         now = self.clock()
@@ -553,6 +557,7 @@ class Controller(QObject):
         if get_setting(self.conn, 'autofill.enabled') and bg.autofill_arrival(
                 self.conn, now.date(), bg.first_active_time(self.conn, now.date()), *self.ctx):
             self.win.model.reload()
+        self.locate()
         self._active(now)
 
     def _active(self, now: dt.datetime):
@@ -706,29 +711,127 @@ class Controller(QObject):
             self.win.load(first.year, first.month, select=first)
 
     # --- location --------------------------------------------------------------------------------------------
-    def sample_position(self):
-        """Ask Windows for the position in a worker thread (it can take seconds); the result comes back as a signal."""
-        if (self.geo_busy or not get_setting(self.conn, 'geolocation.enabled')
-                or get_setting(self.conn, 'office.lat') is None):
+    def locate(self):
+        """Check the position if it is due (see background.location_due): at clock-in, then periodically while
+        clocked in. Windows answers in a worker thread (it can take seconds); the result comes back as a signal."""
+        if self.geo_busy:
             return
-        self.geo_busy = True
+        now = self.clock()
+        if bg.location_due(self.conn, now, self.ctx[0], self.geo_last, self.geo_failed, self.geo_recheck) is None:
+            return
+        self.geo_busy, self.geo_last, self.geo_recheck = True, now, None
+        ids = {r['id'] for r in bg.to_locate(self.conn, now.date())}
 
         def work():
             try:
                 result = self.position()
             except location.LocationUnavailable as e:
                 result = e
-            self.position_found.emit(result)
+            self.position_found.emit((result, ids))
         threading.Thread(target=work, daemon=True).start()
 
-    def _position_done(self, result):
+    def _position_done(self, found):
+        result, ids = found
         self.geo_busy = False
         if isinstance(result, location.LocationUnavailable):
-            self.win.show_error(tr_error(result))
+            self.geo_failed |= ids
+            return self._location_error(tr_error(result))
+        near = location.nearest(result.lat, result.lon, location.offices(self.conn))
+        if near is None:
             return
-        office = (get_setting(self.conn, 'office.lat'), get_setting(self.conn, 'office.lon'))
-        if bg.record_position(self.conn, self.clock(), location.distance_m(*result, *office), *self.ctx):
+        now = self.clock()
+        home, far = get_setting(self.conn, 'location.home'), get_setting(self.conn, 'location.trip_km') * 1000
+        trip = (bool(home) and near[1] > far and bg.day_status(self.conn, now.date(), *self.ctx).workday
+                and location.distance_m(result.lat, result.lon, home['lat'], home['lon']) > far)
+        what = bg.record_position(self.conn, now, near[1], result.accuracy, self.ctx[0], office=near[0], trip=trip)
+        if what in ('away', 'unsure'):
+            self.geo_recheck = now + bg.RECHECK
+        if what == 'unsure':
+            self.geo_failed |= ids  # retried by the recheck, not at every tick
+            self._location_error(self.tr('too imprecise here to tell Office from Remote: trying again in a few '
+                                         'minutes'))
+        if what in ('located', 'arrived', 'trip'):
             self.win.model.reload()
+        if what == 'trip':
+            self._business_trip(now.date())
+        if what == 'left':
+            self._left_office()
+        if what == 'lunch':
+            self._out_for_lunch()
+        if what == 'back':
+            self._back_from_lunch(now)
+
+    def _location_error(self, message: str):
+        """A warning notification, once a day for each kind of error (the status bar shows every one)."""
+        text = self.tr('Location check failed: ') + message
+        self.win.show_error(text)
+        key = (self.clock().date(), message)
+        if key not in self.geo_errors:
+            self.geo_errors.add(key)
+            self.show('location_error', text, self._location_settings, error=True,
+                      buttons=[(self.tr('Location settings'), self._location_settings)])
+
+    def _location_settings(self):
+        self.show_window()
+        self.win.settings('location')
+
+    def _left_office(self):
+        """Clocked in at the office and away from it now: ask. Nothing changes until you answer."""
+        day = self.clock().date()
+        seg = bg.open_segment(self.conn, day)
+        if seg is None or seg['id'] == self.left_asked or not self._notifying():
+            return
+        self.left_asked = seg['id']
+        fm = formats(self.conn)
+        seen = bg.last_near_time(self.conn, day) or self._now()[1]
+        self.show('left_office', self.tr('You seem to have left the office (last seen there at {time}). '
+                                         'Did you clock out?').format(time=fm.t(seen)),
+                  lambda: self.quick_entry('departure'),
+                  buttons=[(self.tr('Yes, I clocked out'), lambda: self.punch('departure', seen)),
+                           (self.tr('No, still working'), self._still_working)])
+
+    def _business_trip(self, day: dt.date):
+        """Far from home and every office on a working day: a business trip? (asked once a day)"""
+        if self.trip_asked == day or not self._notifying():
+            return
+        self.trip_asked = day
+
+        def yes():
+            bg.mark_trip(self.conn, day)
+            self._recorded(self.tr('Today is a business trip.'))
+        self.show('trip', self.tr('You are far from home and the office. A business trip today?'), yes,
+                  buttons=[(self.tr('Yes, business trip'), yes), (self.tr('No, remote'), lambda: None)])
+
+    def _out_for_lunch(self):
+        """Away from the office around lunch, no break recorded: offer one from the last time seen there."""
+        day = self.clock().date()
+        seg = bg.open_segment(self.conn, day)
+        if seg is None or seg['id'] == self.left_asked or not self._notifying():
+            return
+        self.left_asked = seg['id']
+        seen = bg.last_near_time(self.conn, day) or self._now()[1]
+        t = formats(self.conn).t(seen)
+        self.show('lunch_out', self.tr('Out for lunch? Start the break at {time}.').format(time=t),
+                  lambda: self.toggle_lunch(seen),
+                  buttons=[(self.tr('Lunch break from {time}').format(time=t), lambda: self.toggle_lunch(seen)),
+                           (self.tr('Yes, I clocked out'), lambda: self.punch('departure', seen)),
+                           (self.tr('No, still working'), self._still_working)])
+
+    def _back_from_lunch(self, now: dt.datetime):
+        """At the office again during the break: offer to end it now (asked once a day)."""
+        if self.back_asked == now.date() or not self._notifying():
+            return
+        self.back_asked = now.date()
+        at = hhmm(now.hour * 60 + now.minute)
+        t = formats(self.conn).t(at)
+        self.show('back', self.tr('Welcome back! End the lunch break at {time}?').format(time=t),
+                  lambda: self.toggle_lunch(at),
+                  buttons=[(self.tr('End the break at {time}').format(time=t), lambda: self.toggle_lunch(at))])
+
+    def _still_working(self):
+        at = bg.still_working(self.conn, self.clock(), self.ctx[0])
+        if at:
+            self._recorded(self.tr('Still working: remote from {time}.').format(time=formats(self.conn).t(at)))
 
     # --- quit / shutdown -------------------------------------------------------------------------------------
     def show_window(self):

@@ -30,11 +30,11 @@ def test_audit_and_undo(ctx):
     conn, s, cal = ctx
     de.set_arrival(conn, D, '09:00', s, NOW)
     de.set_departure(conn, D, '18:00', s, NOW)  # closes the interval and adds the afternoon
-    de.set_luogo(conn, D, 'Remoto', s, cal)
+    de.set_note(conn, D, 'from home', s, cal)
     assert segs(conn) == [('09:00', '13:00'), ('14:00', '18:00')]
     rows = history.history(conn)
     assert rows[0]['table_name'] == 'day' and rows[0]['origin'] == 'user'
-    history.undo(conn, rows[0]['id'])  # the place
+    history.undo(conn, rows[0]['id'])  # the note
     assert conn.execute('SELECT count(*) FROM day').fetchone()[0] == 0
     insert = next(r for r in history.history(conn) if r['action'] == 'insert' and r['table_name'] == 'segment'
                   and json.loads(r['after'])['start'] == '14:00')
@@ -52,7 +52,7 @@ def test_undo_whole_import_and_restore(ctx, tmp_path):
     with db.origin(conn, 'import'):
         for day in (2, 3):
             de.add_extra(conn, dt.date(2026, 7, day), '09:00', '18:00', 'office', '', False, NOW)
-            de.set_luogo(conn, dt.date(2026, 7, day), 'In sede', s, cal)
+            de.set_note(conn, dt.date(2026, 7, day), 'imported', s, cal)
     batch = [r for r in history.history(conn) if r['origin'] == 'import']
     assert len(batch) == 4 and len({r['batch'] for r in batch}) == 1
     assert history.undo(conn, batch[-1]['id']) == 4  # any entry undoes the whole import
@@ -169,3 +169,22 @@ def test_year_insights(ctx, monkeypatch):
     assert ins.worked_days == 2 and ins.arrival == 8 * 60 + 30 and ins.departure == 18 * 60
     assert ins.longest_day == (D, 600)
     assert set(ins.extra_by_activity) <= {'office', 'phone_call'} and ins.extra_by_activity
+
+
+def test_undo_and_restore_across_schema_changes(ctx):
+    """History entries and snapshots from older versions name columns since removed (day.luogo) or lack new ones
+    (segment.place_source): undo and restore use the columns both know."""
+    conn, s, cal = ctx
+    de.set_note(conn, D, 'x', s, cal)
+    de.add_extra(conn, D, '20:00', '21:00', 'office', '', False, NOW)
+    conn.execute("UPDATE audit SET after = json_set(after, '$.luogo', 'Remoto') WHERE table_name = 'day'")
+    conn.execute("UPDATE audit SET after = json_remove(after, '$.place_source') WHERE table_name = 'segment'")
+    for r in history.history(conn):
+        history.undo(conn, r['id'])
+    assert conn.execute('SELECT count(*) FROM day').fetchone()[0] == 0 and segs(conn) == []
+    old = {'days': [{'date': D.isoformat(), 'kind': 'ferie', 'luogo': 'Remoto', 'luogo_source': 'manual',
+                     'permessi_min': 0, 'note': None, 'sick_but_worked': 0}],
+           'segments': [{'date': D.isoformat(), 'start': '20:00', 'end': '21:00', 'activity': 'remote', 'note': None,
+                         'note_private': 0, 'source': 'manual', 'status': 'confirmed', 'evidence': None}]}
+    history.restore_month(conn, old, 2026, 7)
+    assert conn.execute('SELECT kind FROM day').fetchone()[0] == 'ferie' and segs(conn) == [('20:00', '21:00')]

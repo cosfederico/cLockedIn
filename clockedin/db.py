@@ -5,6 +5,7 @@ from pathlib import Path
 import sqlite3
 import uuid
 from contextlib import contextmanager
+from typing import NamedTuple
 from zoneinfo import ZoneInfo
 
 from clockedin.model import to_min
@@ -145,6 +146,28 @@ MIGRATIONS = [
       SELECT date FROM day WHERE kind IN ('ferie', 'festivita', 'malattia', 'permesso_full', 'absence')
                              AND NOT sick_but_worked);
     """,
+    """
+    -- the place (office / remote / hybrid) comes from the hours: their activity is the only source of truth
+    ALTER TABLE day DROP COLUMN luogo;
+    ALTER TABLE day DROP COLUMN luogo_source;
+    -- who chose office / remote for this interval: 'location' (a location check), 'user' (changed by hand: no
+    -- check overrides it), NULL (the default: today's running or autofilled hours are still to check)
+    ALTER TABLE segment ADD COLUMN place_source TEXT;
+    -- location settings get their own page: one office becomes a list of offices
+    INSERT OR IGNORE INTO settings (key, value)
+      SELECT 'location.offices', json_array(json_object(
+               'name', coalesce(nullif(json_extract(l.value, '$'), ''), 'Office'),
+               'lat', json_extract(a.value, '$'), 'lon', json_extract(o.value, '$')))
+      FROM settings a JOIN settings o ON o.key = 'office.lon' LEFT JOIN settings l ON l.key = 'office.label'
+      WHERE a.key = 'office.lat' AND a.value != 'null' AND o.value != 'null';
+    UPDATE settings SET key = 'location.enabled' WHERE key = 'geolocation.enabled';
+    UPDATE settings SET key = 'location.radius_m' WHERE key = 'office.geo_radius_m';
+    DELETE FROM settings WHERE key IN ('office.lat', 'office.lon', 'office.label', 'geolocation.interval_min');
+    """,
+    """
+    -- the office a location check found you at (its name), for office hours: shown with the place if chosen
+    ALTER TABLE segment ADD COLUMN site TEXT;
+    """,
 ]
 
 AUDITED = {'day': '{r}.date', 'segment': '{r}.id', 'day_schedule_override': "{r}.date || '|' || {r}.scope"}
@@ -220,15 +243,24 @@ DEFAULT_SETTINGS = {
     'autofill.departure_on_shutdown': True,  # Windows shuts down with today open: that time is the departure
     'background.ignored_missing': [],  # days the user chose to leave empty
     'tray.lunch_date': None,  # day of a lunch break started from the tray (see background.at_lunch)
-    'geolocation.enabled': False,  # sample the position to fill Place (needs Windows location permission)
-    'geolocation.interval_min': 60,
+    # location (plan §8.8): Office or Remote for today's hours from the position; only the distance is measured
+    'location.enabled': False,  # needs Windows location permission
+    'location.offices': [],  # [{"name", "lat", "lon"}]: near any of them = Office
+    'location.radius_m': 500,  # this close to an office counts as being there
+    'location.periodic': True,  # check again while clocked in: left the office without clocking out?
+    'location.every_min': 30,
+    'location.overtime_every_min': 10,  # after the schedule end
+    'location.remote_days': False,  # periodic checks on remote days too: reaching the office makes it Office
+    'location.show_site': False,  # the place shows the office's name: "In sede · HQ"
+    'location.home': None,  # {"lat", "lon"}: far from it and from every office = business trip (asked)
+    'location.trip_km': 50,
+    # meal vouchers (buoni pasto): counted per month when on
+    'vouchers.enabled': False,
+    'vouchers.office_only': True,  # only days with office hours (office or hybrid days)
+    'vouchers.min_hours': 6,  # and at least this many hours worked (0: any)
     'autofill.departure_from_location': False,  # autofilled departure = last time seen near the office
-    # office and importers (plan §2.3); the office is empty until the user sets it
-    'office.label': '',
-    'office.lat': None,
-    'office.lon': None,
-    'office.timeline_radius_m': 200,  # a Timeline visit this close counts as the office
-    'office.geo_radius_m': 1000,  # live geolocation (stage 7)
+    # importers (plan §2.3)
+    'office.timeline_radius_m': 200,  # a Timeline visit this close to an office counts as the office
     'import.calls.merge_gap_s': 60,  # calls closer than this are one block
     'import.calls.min_piece_s': 60,  # a piece cut at a schedule boundary must last this long (18:00:50 -> nothing)
     'import.timeline.min_after_end_min': 10,  # office departure counts only from this long after the schedule end
@@ -371,24 +403,49 @@ def set_override(conn, date: dt.date, scope: str, intervals, show=True, note=Non
                      (date.isoformat(), scope, _check_intervals(intervals), int(show), note))
 
 
-def set_day(conn, date: dt.date, kind: str, *, luogo=None, luogo_source=None, permessi_min=0, note=None,
-            sick_but_worked=False) -> None:
+def set_day(conn, date: dt.date, kind: str, *, permessi_min=0, note=None, sick_but_worked=False) -> None:
     if kind not in KINDS:
         raise ValueError(f'unknown day kind {kind!r}')
     if permessi_min < 0:
         raise ValueError('permessi_min < 0')
     with transaction(conn):
         # an upsert, not INSERT OR REPLACE: the audit then sees an update with the previous values
-        conn.execute('INSERT INTO day VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT (date) DO UPDATE SET kind = excluded.kind, '
-                     'luogo = excluded.luogo, luogo_source = excluded.luogo_source, '
-                     'permessi_min = excluded.permessi_min, note = excluded.note, '
-                     'sick_but_worked = excluded.sick_but_worked',
-                     (date.isoformat(), kind, luogo, luogo_source, permessi_min, note, int(sick_but_worked)))
+        conn.execute('INSERT INTO day (date, kind, permessi_min, note, sick_but_worked) VALUES (?, ?, ?, ?, ?) '
+                     'ON CONFLICT (date) DO UPDATE SET kind = excluded.kind, permessi_min = excluded.permessi_min, '
+                     'note = excluded.note, sick_but_worked = excluded.sick_but_worked',
+                     (date.isoformat(), kind, permessi_min, note, int(sick_but_worked)))
+
+
+OFFICE, REMOTE, HYBRID, TRIP = 'In sede', 'Remoto', 'Ibrido', 'Trasferta'  # the day's place (document values)
+PLACE_ACTIVITIES = ('office', 'remote', 'trip')  # the activities that say where you worked
+
+
+class DayPlace(NamedTuple):
+    place: str
+    located: bool  # confirmed by location
+    site: str | None  # the offices' names, when known
+
+
+def day_places(conn, first: dt.date, last: dt.date) -> dict[str, DayPlace]:
+    """date -> DayPlace for days with office, remote or trip hours. The place is never stored: it is what the hours
+    say. Any business-trip hours: trip; else office only: office; remote only: remote; both: hybrid."""
+    out = {}
+    for r in conn.execute("SELECT date, max(activity = 'office') office, max(activity = 'remote') remote, "
+                          "max(activity = 'trip') trip, max(place_source = 'location') located, "
+                          "group_concat(DISTINCT CASE WHEN activity = 'office' THEN site END) sites "
+                          "FROM segment WHERE date BETWEEN ? AND ? AND activity IN ('office', 'remote', 'trip') "
+                          "AND status IN ('confirmed', 'autofill_pending') GROUP BY date",
+                          (first.isoformat(), last.isoformat())):
+        place = (TRIP if r['trip'] else HYBRID if r['office'] and r['remote'] else OFFICE if r['office'] else REMOTE)
+        out[r['date']] = DayPlace(place, bool(r['located']), r['sites'] and r['sites'].replace(',', ', '))
+    return out
 
 
 def add_segment(conn, date: dt.date, start: str, end: str | None, activity: str, source: str, *,
-                status='confirmed', note=None, note_private=False, evidence=None, now: dt.date | None = None) -> int:
-    """end=None records an open segment (arrival known, departure not yet)."""
+                status='confirmed', note=None, note_private=False, evidence=None, now: dt.date | None = None,
+                place_source: str | None = None, site: str | None = None) -> int:
+    """end=None records an open segment (arrival known, departure not yet). place_source: who chose office or
+    remote ('location', 'user', None)."""
     to_min(start)
     if end is not None and to_min(end) == to_min(start):
         raise ValueError('a segment needs different start and end times')
@@ -398,13 +455,13 @@ def add_segment(conn, date: dt.date, start: str, end: str | None, activity: str,
         raise ValueError(f'unknown status {status!r}')
     with transaction(conn):
         return conn.execute(
-            'INSERT INTO segment (date, start, "end", activity, note, note_private, source, status, evidence)'
-            ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+            'INSERT INTO segment (date, start, "end", activity, note, note_private, source, status, evidence, place_source, site)'
+            ' VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
             (date.isoformat(), start, end, activity, note, int(note_private), source, status,
-             evidence and json.dumps(evidence))).lastrowid
+             evidence and json.dumps(evidence), place_source, site)).lastrowid
 
 
-SEGMENT_FIELDS = ('start', 'end', 'activity', 'note', 'note_private', 'status')
+SEGMENT_FIELDS = ('start', 'end', 'activity', 'note', 'note_private', 'status', 'place_source', 'site')
 
 
 def update_segment(conn, segment_id: int, **fields) -> None:

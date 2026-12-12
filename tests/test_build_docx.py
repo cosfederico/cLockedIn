@@ -119,8 +119,8 @@ def test_pair_encoding():
 def setup_days(conn):
     w = lambda d, s, e, **k: db.add_segment(conn, dt.date(2026, 7, d), s, e, k.pop('a', 'office'), 'manual',  # noqa
                                             now=NOW, **k)
-    db.set_day(conn, dt.date(2026, 7, 1), 'workday', permessi_min=240, luogo='Remoto')
-    w(1, '14:00', '18:00')
+    db.set_day(conn, dt.date(2026, 7, 1), 'workday', permessi_min=240)
+    w(1, '14:00', '18:00', a='remote')  # the place comes from the hours
     db.set_day(conn, dt.date(2026, 7, 2), 'ferie')
     w(2, '11:11', '11:15', a='phone_call', note='cliente', note_private=True)
     db.set_day(conn, dt.date(2026, 7, 3), 'permesso_full', permessi_min=480)
@@ -139,7 +139,7 @@ def test_contract_and_real_special_rows():
     assert texts(contract[4]) == ['03/07/2026', 'PERMESSI', '8', '']
     assert texts(real[3]) == ['02/07/2026', 'FERIE', '11:11', '11:15', '0:04', '', '']  # absence with work
     assert real[3][1][1] == 4
-    assert texts(real[8]) == ['07/07/2026', '09:00', '13:00', '13:00', '18:00', '', '', '9', '', '']
+    assert texts(real[8]) == ['07/07/2026', '09:00', '13:00', '13:00', '18:00', '', '', '9', '', 'In sede']  # office hours
     assert texts(real[-1])[4] == 'TOT'
 
 
