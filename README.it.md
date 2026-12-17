@@ -223,7 +223,7 @@ dati e archivio restano.
 
 ## Novità
 
-Versione attuale: **1.3.0**. Il meglio:
+Versione attuale: **1.3.1**. Il meglio:
 
 - **In sede o da remoto dalla posizione** (facoltativo): controllata quando timbri l'entrata; la tua posizione non
   viene mai salvata. Scegli le sedi sulla mappa, provala in *Impostazioni → Posizione*.

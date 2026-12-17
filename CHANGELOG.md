@@ -3,6 +3,20 @@
 Notable changes to cLockedIn, newest first. Versions follow [semantic versioning](https://semver.org). Each release
 is on [GitHub](https://github.com/cosfederico/cLockedIn/releases) with its Windows installer.
 
+## 1.3.1 — 2026-12-17
+
+### Fixed
+- *Check autofilled times*: *Accept*, *Edit…* and *Delete* did nothing unless you selected a row first. With nothing
+  selected they now act on every time: *Edit…* opens them one after the other (*Cancel* stops), *Delete* asks first.
+
+### Changed
+- Business trips: add several homes, like the offices. Far from every home and every office counts as a trip. Your
+  saved home becomes the first one.
+- *Settings → Location*: each office and home fits on one line (name, position, map, remove) when there is room, and
+  Settings opens wide enough for it.
+- *Check again* is now *Refresh periodically*, with its intervals set out underneath.
+- *Location* comes before *Background* in Settings.
+
 ## 1.3.0 — 2026-12-12
 
 ### Location
