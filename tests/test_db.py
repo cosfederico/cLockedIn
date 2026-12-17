@@ -130,3 +130,17 @@ def test_cleanup_migration_drops_autofill_on_absences(tmp_path):
     conn = db.connect(path)
     assert [r[0] for r in conn.execute('SELECT date FROM segment')] == ['2026-08-11']
     assert conn.execute('PRAGMA user_version').fetchone()[0] == len(db.MIGRATIONS)
+
+
+def test_home_becomes_homes_list(tmp_path):
+    """The one home of 1.3 becomes the first of the homes list; no home stays an empty list."""
+    homes = next(i for i, m in enumerate(db.MIGRATIONS) if 'location.homes' in m)
+    for name, value, expected in (('set.db', '{"lat": 45.5, "lon": 9.25}', [{'name': 'Home', 'lat': 45.5, 'lon': 9.25}]),
+                                  ('unset.db', 'null', [])):
+        conn = old_db(str(tmp_path / name), homes)
+        conn.execute("INSERT INTO settings VALUES ('location.home', ?)", (value,))
+        conn.commit()
+        conn.close()
+        conn = db.connect(str(tmp_path / name))
+        assert db.get_setting(conn, 'location.homes') == expected
+        assert conn.execute("SELECT count(*) FROM settings WHERE key = 'location.home'").fetchone()[0] == 0

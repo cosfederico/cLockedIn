@@ -212,7 +212,7 @@ stays. *File → About* shows what is new in the version on offer. Uninstalling 
 
 ## What's new
 
-Current release: **1.3.0**. Highlights:
+Current release: **1.3.1**. Highlights:
 
 - **Office or remote from your location** (optional): checked when you clock in; your position is never saved.
   Set your offices on a map, test it in *Settings → Location*.

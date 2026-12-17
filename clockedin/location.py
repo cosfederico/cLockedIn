@@ -65,11 +65,10 @@ def distance_m(lat: float, lon: float, lat0: float, lon0: float) -> float:
     return 2 * r * math.asin(math.sqrt(a))
 
 
-def offices(conn) -> list[dict]:
-    """The offices with a position: [{'name', 'lat', 'lon'}]."""
+def offices(conn, key: str = 'location.offices') -> list[dict]:
+    """The offices (or, with key 'location.homes', the homes) with a position: [{'name', 'lat', 'lon'}]."""
     from clockedin.db import get_setting
-    return [o for o in get_setting(conn, 'location.offices') or []
-            if o.get('lat') is not None and o.get('lon') is not None]
+    return [o for o in get_setting(conn, key) or [] if o.get('lat') is not None and o.get('lon') is not None]
 
 
 def nearest(lat: float, lon: float, places: list[dict]) -> tuple[str, float] | None:

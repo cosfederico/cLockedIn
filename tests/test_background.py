@@ -94,6 +94,27 @@ def test_live_autofill_and_review(ctx):
     assert conn.execute("SELECT count(*) FROM segment WHERE source = 'autofill'").fetchone()[0] == 2  # badge stays
 
 
+def test_review_dialog_without_selection(ctx, monkeypatch):
+    """Nothing selected: Edit goes through every autofilled time (Cancel stops), Delete asks first, then all."""
+    from PySide6.QtWidgets import QApplication, QMessageBox
+    import clockedin.ui.dialogs as dialogs
+    import clockedin.ui.tray as tray
+    QApplication.instance() or QApplication([])
+    conn, s, cal = ctx
+    bg.autofill_arrival(conn, DAY, '08:57', s, cal)
+    bg.close_open(conn, DAY, '18:20', s, mark_autofill=True)
+    r = tray.ReviewDialog(conn)
+    opened, answers = [], [1, 0]
+    monkeypatch.setattr(dialogs.SegmentDialog, 'exec', lambda self: opened.append(self.segment['start']) or answers.pop(0))
+    r.edit_selected()
+    assert opened == ['08:57', '14:00'] and [x['start'] for x in bg.pending_autofill(conn)] == ['14:00']
+    monkeypatch.setattr(QMessageBox, 'question', lambda *a, **k: QMessageBox.Yes)
+    bg.autofill_arrival(conn, DAY + dt.timedelta(days=1), '09:00', s, cal)
+    r.reload()
+    r.delete_selected()
+    assert bg.pending_autofill(conn) == []
+
+
 def test_shutdown(ctx):
     conn, s, _ = ctx
     de.set_arrival(conn, DAY, '09:00', s, DAY)

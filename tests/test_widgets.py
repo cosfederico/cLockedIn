@@ -8,7 +8,7 @@ from PySide6.QtCore import Qt  # noqa: E402
 from PySide6.QtTest import QTest  # noqa: E402
 from PySide6.QtWidgets import QApplication, QVBoxLayout, QWidget  # noqa: E402
 
-from clockedin.ui.widgets import DateField, TimeEdit, _shape  # noqa: E402
+from clockedin.ui.widgets import DateField, PlaceList, TimeEdit, _shape  # noqa: E402
 
 
 @pytest.fixture(scope='module')
@@ -139,3 +139,21 @@ def test_position_fetch_runs_in_background_and_cancels(qapp):
     while c.test.busy():
         qapp.processEvents()
     assert 'HQ' in c.result.text() and 'Office' in c.result.text()
+
+
+def test_place_list_one_line_when_it_fits(qapp):
+    """Name, position and remove share a line when wide enough, else the position goes under the name; values()
+    gives every line as typed, and remove drops one."""
+    places = PlaceList([{'name': 'HQ', 'lat': 45.5, 'lon': 9.25}, {'name': 'Lab'}], 'Office', 'Add', 'Remove')
+    rows = lambda: [places.grid.getItemPosition(places.grid.indexOf(pos))[0] for _, pos, _ in places.entries]  # noqa: E731
+    places.resize(places.line_width() + 50, 200)
+    places.show()
+    settle(qapp)
+    assert places.wide and rows() == [0, 1]
+    places.resize(300, 400)
+    settle(qapp)
+    assert not places.wide and rows() == [1, 3]
+    assert places.values() == [('HQ', 45.5, 9.25), ('Lab', None, None)]
+    places.entries[1][2].click()
+    assert places.values() == [('HQ', 45.5, 9.25)]
+    places.close()
