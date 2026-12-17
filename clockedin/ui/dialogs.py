@@ -7,7 +7,7 @@ from PySide6.QtGui import QDesktopServices
 from PySide6.QtWidgets import (QCheckBox, QComboBox, QDialog, QDialogButtonBox, QFileDialog, QFormLayout, QFrame,
                                QGridLayout, QHBoxLayout, QHeaderView, QLabel, QLineEdit, QListWidget, QListWidgetItem, QMessageBox,
                                QPlainTextEdit, QPushButton, QScrollArea, QSpinBox, QStackedWidget, QTableWidget, QTableWidgetItem,
-                               QVBoxLayout, QWidget)
+                               QStyle, QVBoxLayout, QWidget)
 
 from clockedin.i18n import N_
 from clockedin import day_edit as de
@@ -20,7 +20,7 @@ from clockedin.importers import legacy_import as li
 from clockedin.fmt import DATE_FORMATS, Formats, formats
 from clockedin.i18n import APP_LANGUAGES
 from clockedin.model import fmt_hours
-from clockedin.ui.widgets import CountryBox, DateField, LocationCheck, PositionField, Switch, TimeEdit
+from clockedin.ui.widgets import CountryBox, DateField, LocationCheck, PlaceList, Switch, TimeEdit
 from clockedin.ui.translator import tr_error
 
 ACTIVITIES = {'office': N_('Office'), 'remote': N_('Remote'), 'trip': N_('Business trip'),
@@ -504,6 +504,7 @@ class SettingsDialog(QDialog):
         look.addRow(self.tr('App language'), self.app_language)
         look.addRow(self.tr('Date format'), self.date_format)
         look.addRow(self.tr('Time format'), self.time_format)
+        self._location_tab()
         form = self.tab(self.tr('Background'), 'clock')
         for key, label, tip in (
                 ('autostart', 'Start with Windows', 'Starts in the tray when you sign in'),
@@ -512,13 +513,16 @@ class SettingsDialog(QDialog):
                 ('autofill.departure_on_shutdown', 'Clock out at shutdown',
                  'Windows shuts down before you clock out: that time becomes the clock-out')):
             form.addRow(self._check(key, self.tr(label), self.tr(tip)))
-        self._location_tab()
         self._notifications_tab()
         self._agent_tab()
         box = _buttons(self)
         box.setContentsMargins(12, 0, 12, 0)
         outer.addWidget(box)
-        self.resize(860, 620)
+        # wide enough for an office on one line (nav, page margins, scroll bar), within the screen
+        need = (self.nav.width() + self.offices.line_width() + 48 + 16
+                + self.style().pixelMetric(QStyle.PM_ScrollBarExtent))
+        room = self.screen().availableGeometry()
+        self.resize(min(max(860, need), room.width() - 40), min(680, room.height() - 40))
         if page in self.page_keys:
             self.nav.setCurrentRow(self.page_keys[page])
 
@@ -564,7 +568,6 @@ class SettingsDialog(QDialog):
 
     def _location_tab(self):
         """Office or Remote from the position: at clock-in, then while clocked in (plan §8.8)."""
-        from PySide6.QtWidgets import QToolButton
         form = self.tab(self.tr('Location'), 'pin', 'location')
         intro = QLabel(self.tr('cLockedIn can tell from your position whether you work at the office or remotely, '
                                'and mark your hours Office or Remote. Your position is never saved: the app only '
@@ -578,42 +581,9 @@ class SettingsDialog(QDialog):
         head = QLabel(self.tr('Offices'))
         head.setObjectName('H2')
         form.addRow(head)
-        holder = QWidget()
-        self.office_rows = QVBoxLayout(holder)
-        self.office_rows.setContentsMargins(0, 0, 0, 0)
-        self.offices: list[tuple[QWidget, QLineEdit, PositionField]] = []
-
-        def add_office(o: dict):
-            row = QWidget()  # name and remove on top, the position below
-            lay = QGridLayout(row)
-            lay.setContentsMargins(0, 0, 0, 6)
-            name = QLineEdit(o.get('name', ''))
-            name.setPlaceholderText(self.tr('Office'))
-            name.setMaximumWidth(220)
-            pos = PositionField(o.get('lat'), o.get('lon'))
-            remove = QToolButton()
-            remove.setText('✕')
-            remove.setToolTip(self.tr('Remove this office'))
-            entry = (row, name, pos)
-
-            def drop():
-                self.offices.remove(entry)
-                row.setParent(None)
-                row.deleteLater()
-            remove.clicked.connect(drop)
-            lay.addWidget(name, 0, 0, Qt.AlignLeft)
-            lay.addWidget(remove, 0, 1)
-            lay.addWidget(pos, 1, 0, 1, 2)
-            self.office_rows.insertWidget(len(self.offices), row)  # above 'Add office'
-            self.offices.append(entry)
-        for o in get_setting(self.conn, 'location.offices') or []:
-            add_office(o)
-        if not self.offices:
-            add_office({})
-        add = QPushButton(self.tr('Add office'))
-        add.clicked.connect(lambda: add_office({}))
-        self.office_rows.addWidget(add, 0, Qt.AlignLeft)
-        form.addRow(holder)
+        self.offices = PlaceList(get_setting(self.conn, 'location.offices') or [], self.tr('Office'),
+                                 self.tr('Add office'), self.tr('Remove this office'))
+        form.addRow(self.offices)
         text, radius = self._spin('location.radius_m', self.tr('At the office within'), low=50, high=5000, suffix=' m')
         form.addRow(text, self._left(radius))
         form.addRow(self._check('location.show_site', self.tr("Show the office's name in Place"),
@@ -622,11 +592,11 @@ class SettingsDialog(QDialog):
         head = QLabel(self.tr('Business trips'))
         head.setObjectName('H2')
         form.addRow(head)
-        home = get_setting(self.conn, 'location.home') or {}
-        self.home = PositionField(home.get('lat'), home.get('lon'))
-        self.home.setToolTip(self.tr('Saved on this computer only, like the offices'))
-        form.addRow(QLabel(self.tr('Home (optional)')))
-        form.addRow(self.home)
+        form.addRow(QLabel(self.tr('Homes (optional)')))
+        self.homes = PlaceList(get_setting(self.conn, 'location.homes') or [], self.tr('Home'), self.tr('Add home'),
+                               self.tr('Remove this home'))
+        self.homes.setToolTip(self.tr('Saved on this computer only, like the offices'))
+        form.addRow(self.homes)
         text, km = self._spin('location.trip_km', self.tr('Business trip beyond'), low=5, high=1000, suffix=' km')
         km.setToolTip(self.tr('Farther than this from home and every office, on a working day, the app asks: '
                               'business trip today?'))
@@ -634,25 +604,24 @@ class SettingsDialog(QDialog):
         head = QLabel(self.tr('While clocked in'))
         head.setObjectName('H2')
         form.addRow(head)
-        periodic = self._check('location.periodic', self.tr('Check again'),
+        periodic = self._check('location.periodic', self.tr('Refresh periodically'),
                                self.tr('Notices when you leave the office without clocking out, and asks'))
-        row = QWidget()
-        lay = QHBoxLayout(row)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(periodic)
-        lay.addStretch()
-        for label, box in (self._spin('location.every_min', self.tr('every'), low=5),
-                           self._spin('location.overtime_every_min', self.tr('after the schedule end every'))):
-            for w in (QLabel(label), box):
-                lay.addWidget(w)
-                w.setEnabled(periodic.isChecked())
-                periodic.toggled.connect(w.setEnabled)
-        form.addRow(row)
+        form.addRow(periodic)
+        rules = QWidget()  # indented under the switch, as a table
+        grid = QGridLayout(rules)
+        grid.setContentsMargins(24, 0, 0, 0)
+        for i, (label, box) in enumerate((self._spin('location.every_min', self.tr('Every'), low=5),
+                                          self._spin('location.overtime_every_min',
+                                                     self.tr('After the schedule end, every')))):
+            grid.addWidget(QLabel(label), i, 0)
+            grid.addWidget(box, i, 1)
         remote = self._check('location.remote_days', self.tr('Also on remote days'),
                              self.tr('Notices when you reach the office later: Office from then on'))
-        remote.setEnabled(periodic.isChecked())
-        periodic.toggled.connect(remote.setEnabled)
-        form.addRow(remote)
+        grid.addWidget(remote, 2, 0, 1, 2)
+        grid.setColumnStretch(2, 1)
+        rules.setEnabled(periodic.isChecked())
+        periodic.toggled.connect(rules.setEnabled)
+        form.addRow(rules)
         form.addRow(self._check('autofill.departure_from_location', self.tr('Clock-out from location'),
                                 self.tr('Autofilled clock-out = the last time you were near the office')))
         head = QLabel(self.tr('Test'))
@@ -672,15 +641,17 @@ class SettingsDialog(QDialog):
 
     def _office_values(self) -> list[dict]:
         """The offices as typed; ValueError for one without a position."""
+        return self._place_values(self.offices, self.tr('Office'))
+
+    def _place_values(self, places: PlaceList, default: str) -> list[dict]:
+        """The places as typed, unnamed ones called `default`; ValueError for a named one without a position."""
         out = []
-        for _, name, pos in self.offices:
-            lat, lon = pos.value()
+        for name, lat, lon in places.values():
             if lat is None:
-                if name.text().strip():
-                    raise ValueError(self.tr('Set the position of {office}, or remove it.').format(
-                        office=name.text().strip()))
+                if name:
+                    raise ValueError(self.tr('Set the position of {office}, or remove it.').format(office=name))
                 continue
-            out.append({'name': name.text().strip() or self.tr('Office'), 'lat': lat, 'lon': lon})
+            out.append({'name': name or default, 'lat': lat, 'lon': lon})
         return out
 
     def _notifications_tab(self):
@@ -800,6 +771,7 @@ class SettingsDialog(QDialog):
         country = self.country.code()
         try:
             offices = self._office_values()
+            homes = self._place_values(self.homes, self.tr('Home'))
         except ValueError as e:
             QMessageBox.warning(self, self.windowTitle(), str(e))
             return
@@ -820,8 +792,7 @@ class SettingsDialog(QDialog):
                            ('app.language', self.app_language.currentData()),
                            ('doc.language', self.doc_language.currentData()),
                            ('location.offices', offices),
-                           ('location.home', dict(zip(('lat', 'lon'), self.home.value()))
-                            if self.home.value()[0] is not None else None),
+                           ('location.homes', homes),
                            *((k, box.isChecked()) for k, box in self.checks.items()),
                            *((k, box.value()) for k, box in self.spins.items()),
                            ('agent.provider', self.provider.currentData()),

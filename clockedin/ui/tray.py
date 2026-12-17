@@ -246,7 +246,9 @@ class ReviewDialog(QDialog):
             self.accept()
 
     def _selected(self):
-        return [self.rows[i] for i in sorted({ix.row() for ix in self.table.selectedIndexes()})]
+        """The selected rows; none selected: all of them (one row needs no selecting)."""
+        picked = sorted({ix.row() for ix in self.table.selectedIndexes()})
+        return [self.rows[i] for i in picked] if picked else list(self.rows)
 
     def accept_selected(self):
         bg.accept_autofill(self.conn, [r['id'] for r in self._selected()])
@@ -258,20 +260,23 @@ class ReviewDialog(QDialog):
 
     def delete_selected(self):
         from clockedin import db
-        for r in self._selected():
+        sel = self._selected()
+        if len(sel) > 1 and not self.table.selectedIndexes() and QMessageBox.question(
+                self, self.windowTitle(), self.tr('Delete all {n} times?').format(n=len(sel))) != QMessageBox.Yes:
+            return
+        for r in sel:
             db.delete_segment(self.conn, r['id'])
         self.reload()
 
     def edit_selected(self):
         from clockedin.rules import Calendar, load_schedule
         from clockedin.ui.dialogs import SegmentDialog
-        sel = self._selected()
-        if len(sel) == 1:
-            r = sel[0]
-            if SegmentDialog(self.conn, load_schedule(self.conn), Calendar.from_settings(self.conn),
-                             dt.date.fromisoformat(r['date']), r, parent=self).exec():
-                bg.accept_autofill(self.conn, [r['id']])  # corrected by the user: confirmed
-            self.reload()
+        schedule, cal = load_schedule(self.conn), Calendar.from_settings(self.conn)
+        for r in self._selected():  # one after the other; Cancel stops
+            if not SegmentDialog(self.conn, schedule, cal, dt.date.fromisoformat(r['date']), r, parent=self).exec():
+                break
+            bg.accept_autofill(self.conn, [r['id']])  # corrected by the user: confirmed
+        self.reload()
 
 
 class Controller(QObject):
@@ -740,9 +745,9 @@ class Controller(QObject):
         if near is None:
             return
         now = self.clock()
-        home, far = get_setting(self.conn, 'location.home'), get_setting(self.conn, 'location.trip_km') * 1000
-        trip = (bool(home) and near[1] > far and bg.day_status(self.conn, now.date(), *self.ctx).workday
-                and location.distance_m(result.lat, result.lon, home['lat'], home['lon']) > far)
+        homes, far = location.offices(self.conn, 'location.homes'), get_setting(self.conn, 'location.trip_km') * 1000
+        trip = (bool(homes) and near[1] > far and bg.day_status(self.conn, now.date(), *self.ctx).workday
+                and location.nearest(result.lat, result.lon, homes)[1] > far)
         what = bg.record_position(self.conn, now, near[1], result.accuracy, self.ctx[0], office=near[0], trip=trip)
         if what in ('away', 'unsure'):
             self.geo_recheck = now + bg.RECHECK

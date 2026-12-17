@@ -4,8 +4,8 @@ import re
 
 from PySide6.QtCore import QDate, QPointF, QRectF, QSize, Qt, QTimer, QUrl, Signal
 from PySide6.QtGui import QDesktopServices, QPainter, QPen
-from PySide6.QtWidgets import (QCalendarWidget, QCheckBox, QComboBox, QDateEdit, QDoubleSpinBox, QFrame, QHBoxLayout,
-                               QLabel, QLineEdit, QMenu, QPushButton, QToolButton, QVBoxLayout, QWidget, QWidgetAction)
+from PySide6.QtWidgets import (QCalendarWidget, QCheckBox, QComboBox, QDateEdit, QDoubleSpinBox, QFrame, QGridLayout,
+                               QHBoxLayout, QLabel, QLineEdit, QMenu, QPushButton, QToolButton, QVBoxLayout, QWidget, QWidgetAction)
 
 
 class Switch(QCheckBox):
@@ -586,6 +586,84 @@ class PositionField(QWidget):
     def _tell(self, text: str, warn: bool = False):
         from PySide6.QtWidgets import QMessageBox
         (QMessageBox.warning if warn else QMessageBox.information)(self, self.tr('Office position'), text)
+
+
+class PlaceList(QWidget):
+    """Named positions (offices, homes) as a table: name, position and remove on one line each when they fit, else
+    the position under the name; an 'add' button below. `places`: [{'name', 'lat', 'lon'}]."""
+
+    def __init__(self, places: list[dict], placeholder: str, add_text: str, remove_tip: str, parent=None):
+        super().__init__(parent)
+        self.placeholder, self.remove_tip = placeholder, remove_tip
+        self.entries: list[tuple[QLineEdit, PositionField, QToolButton]] = []
+        self.wide = False
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        self.grid = QGridLayout()
+        self.grid.setContentsMargins(0, 0, 0, 0)
+        outer.addLayout(self.grid)
+        add = QPushButton(add_text)
+        add.clicked.connect(lambda: self.add({}))
+        outer.addWidget(add, 0, Qt.AlignLeft)
+        for p in places:
+            self.add(p)
+        if not self.entries:
+            self.add({})
+
+    def add(self, place: dict) -> None:
+        name = QLineEdit(place.get('name', ''))
+        name.setPlaceholderText(self.placeholder)
+        name.setMaximumWidth(220)
+        pos = PositionField(place.get('lat'), place.get('lon'))
+        remove = QToolButton()
+        remove.setText('✕')
+        remove.setToolTip(self.remove_tip)
+        entry = (name, pos, remove)
+        remove.clicked.connect(lambda: self._drop(entry))
+        self.entries.append(entry)
+        self._arrange()
+
+    def values(self) -> list[tuple[str, float | None, float | None]]:
+        """(name, lat, lon) of each line, as typed."""
+        return [(name.text().strip(), *pos.value()) for name, pos, _ in self.entries]
+
+    def _drop(self, entry):
+        self.entries.remove(entry)
+        for w in entry:
+            self.grid.removeWidget(w)
+            w.deleteLater()
+        self._arrange()
+
+    def line_width(self) -> int:
+        """The width one line needs: the widest name, a position, the remove button."""
+        if not self.entries:
+            return 0
+        _, pos, remove = self.entries[0]
+        names = max(n.sizeHint().width() for n, _, _ in self.entries)
+        return names + pos.minimumSizeHint().width() + remove.sizeHint().width() + 2 * self.grid.horizontalSpacing()
+
+    def _arrange(self):
+        for entry in self.entries:
+            for w in entry:
+                self.grid.removeWidget(w)
+        for i, (name, pos, remove) in enumerate(self.entries):
+            if self.wide:
+                self.grid.addWidget(name, i, 0)
+                self.grid.addWidget(pos, i, 1)
+                self.grid.addWidget(remove, i, 2)
+            else:
+                self.grid.addWidget(name, 2 * i, 0, Qt.AlignLeft)
+                self.grid.addWidget(remove, 2 * i, 1)
+                self.grid.addWidget(pos, 2 * i + 1, 0, 1, 2)
+        self.grid.setColumnStretch(0, 0 if self.wide else 1)
+        self.grid.setColumnStretch(3, 1 if self.wide else 0)  # the slack after remove, not inside the position
+
+    def resizeEvent(self, event):
+        super().resizeEvent(event)
+        wide = event.size().width() >= self.line_width()
+        if wide != self.wide:
+            self.wide = wide
+            self._arrange()
 
 
 class LocationCheck(QWidget):

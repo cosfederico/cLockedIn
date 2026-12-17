@@ -181,7 +181,7 @@ positions are the only coordinates saved. The page has a *Test location* button 
 location settings. An office's position comes from *Use current position*, typed coordinates, or a map: OpenStreetMap
 tiles drawn by Qt (no web engine) with Nominatim address search, only while the map window is open.
 
-With a Home position, located far (default 50 km) from home and every office on a working day asks *A business
+With one or more homes, located far (default 50 km) from every home and every office on a working day asks *A business
 trip today?*; yes turns the day's located remote hours into trip hours, and the day's later intervals inherit it.
 
 The hours report counts office, remote, hybrid and trip days per month, with the monthly averages; with

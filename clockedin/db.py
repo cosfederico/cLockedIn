@@ -168,6 +168,14 @@ MIGRATIONS = [
     -- the office a location check found you at (its name), for office hours: shown with the place if chosen
     ALTER TABLE segment ADD COLUMN site TEXT;
     """,
+    """
+    -- one home becomes a list of homes, like the offices
+    INSERT OR IGNORE INTO settings (key, value)
+      SELECT 'location.homes', json_array(json_object(
+               'name', 'Home', 'lat', json_extract(value, '$.lat'), 'lon', json_extract(value, '$.lon')))
+      FROM settings WHERE key = 'location.home' AND json_extract(value, '$.lat') IS NOT NULL;
+    DELETE FROM settings WHERE key = 'location.home';
+    """,
 ]
 
 AUDITED = {'day': '{r}.date', 'segment': '{r}.id', 'day_schedule_override': "{r}.date || '|' || {r}.scope"}
@@ -252,7 +260,7 @@ DEFAULT_SETTINGS = {
     'location.overtime_every_min': 10,  # after the schedule end
     'location.remote_days': False,  # periodic checks on remote days too: reaching the office makes it Office
     'location.show_site': False,  # the place shows the office's name: "In sede · HQ"
-    'location.home': None,  # {"lat", "lon"}: far from it and from every office = business trip (asked)
+    'location.homes': [],  # [{"name", "lat", "lon"}]: far from all of them and every office = business trip (asked)
     'location.trip_km': 50,
     # meal vouchers (buoni pasto): counted per month when on
     'vouchers.enabled': False,
