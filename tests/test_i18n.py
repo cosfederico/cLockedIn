@@ -46,7 +46,7 @@ def test_documents_in_english_and_back(tmp_path):
     now = dt.date(2026, 7, 31)
     real = b.build_real(conn, 2026, 7, now=now)
     g = grid(real)
-    assert [c[3] for c in g[0]] == ['DATE', 'MORNING', 'AFTERNOON', 'EVENING', 'HOURS', 'LEAVE', 'PLACE']
+    assert [c[3] for c in g[0]] == ['DATE', 'MORNING', 'AFTERNOON', 'EVENING', 'HOURS', 'LEAVE', 'HOLIDAY', 'PLACE']
     assert g[2][-1][3] == 'Office' and g[3][1][3] == 'HOLIDAY' and g[-1][4][3] == 'TOTAL'
     assert real.paragraphs[0].text == 'ORARIO ROSSI July-26'
     detail = b.build_detail(conn, 2026, 7, now=now)
@@ -64,7 +64,7 @@ def test_contract_column_weights_setting():
     d = b.build_contract(conn, 2026, 7, now=dt.date(2026, 7, 31))
     from docx.oxml.ns import qn
     w = [int(c.get(qn('w:w'))) for c in d.tables[0]._tbl.tblGrid.findall(qn('w:gridCol'))]
-    assert abs(w[0] / w[1] - 2) < 0.01
+    assert len(w) == 9 and abs(w[0] / w[1] - 2) < 0.01  # saved before the FERIE column
 
 
 def test_translations_file_is_valid_json():

@@ -3,6 +3,24 @@
 Notable changes to cLockedIn, newest first. Versions follow [semantic versioning](https://semver.org). Each release
 is on [GitHub](https://github.com/cosfederico/cLockedIn/releases) with its Windows installer.
 
+## 1.4.0 — 2026-12-23
+
+### Fixed
+- Today counts as soon as it is complete (clocked out, autofilled, or a day off): it was missing from the Real sheet
+  and from the month's totals until the next day.
+
+### Changed
+- *Autofill day* and *Autofill month* also complete days with some times already: clocked in only, or up to lunch, the
+  rest comes from the contract schedule. Times already recorded are never changed. Days with leave are left alone.
+- The Contract and Real sheets have a *FERIE* column, in days: its total counts each holiday or full day of leave as 1.
+  *PERMESSI* is now only for hours of leave on working days. Public holidays and sick days are in neither.
+- A whole day of leave says *FERIE* across the line, like a holiday.
+- *Holiday days* in the month's numbers, the hours report, the CSV and the archive overview. They include days off
+  already booked until the month end, like the sheets.
+- Ribbon tabs in a new order: *File*, *Home*, *Documents*, *Import*, *Setup*.
+- Choose what the sheets say on days off: *Settings → Documents → Text for days off*, or for single days in *Mark
+  absence*.
+
 ## 1.3.1 — 2026-12-17
 
 ### Fixed

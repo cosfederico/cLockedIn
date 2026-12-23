@@ -212,8 +212,11 @@ stays. *File → About* shows what is new in the version on offer. Uninstalling 
 
 ## What's new
 
-Current release: **1.3.1**. Highlights:
+Current release: **1.4.0**. Highlights:
 
+- **Days off, counted**: the sheets total your holidays in days, and you choose what they say on each kind of day off,
+  or on a single day.
+- **Autofill finishes the day**: clocked in only, or up to lunch, the rest comes from your schedule. Your times stay.
 - **Office or remote from your location** (optional): checked when you clock in; your position is never saved.
   Set your offices on a map, test it in *Settings → Location*.
 - **Did you clock out?** Leaving the office while clocked in asks, and so does going out for lunch.

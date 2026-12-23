@@ -121,6 +121,7 @@ def stats_row(row) -> QHBoxLayout:
         for value, caption, tone in ((fmt_hours(row.lavorate), tr('Worked'), None),
                                      (fmt_hours(row.contratto), tr('Contract'), None),
                                      (fmt_hours(row.permessi), tr('Leave'), None),
+                                     (str(row.ferie), tr('Holiday days'), None),
                                      (fmt_hours(row.extra, signed=True), tr('Extra'), 'accent' if row.extra else None),
                                      (fmt_hours(net, signed=True), tr('Balance'),
                                       'good' if net > 0 else 'bad' if net < 0 else None),
@@ -417,7 +418,7 @@ class HomePage(QWidget):
                 (str(ins.worked_days), tr('Days worked')),
                 (fmt_hours(ins.longest_day[1]) if ins.longest_day else '–',
                  tr('Longest day') + (f' ({fm.d_short(ins.longest_day[0])})' if ins.longest_day else '')),
-                (str(ins.absence_days.get('ferie', 0)), tr('Holiday days')),
+                (str(sum(ins.absence_days.get(k, 0) for k in ('ferie', 'permesso_full'))), tr('Holiday days')),
                 (str(ins.absence_days.get('malattia', 0)), tr('Sick days')),
                 (fmt_hours(ins.leave_minutes), tr('Leave hours'))]
 
@@ -483,13 +484,13 @@ class HomePage(QWidget):
         return pie
 
     def _report_rows(self, months: list, total) -> tuple[list[str], list[list[str]]]:
-        headers = [tr('Month'), tr('Contract'), tr('Worked'), tr('Leave'), tr('Extra'), tr('Balance'), tr('Office days'),
-                   tr('Remote days'), tr('Hybrid days'), tr('Trip days')] + (
+        headers = [tr('Month'), tr('Contract'), tr('Worked'), tr('Leave'), tr('Holiday days'), tr('Extra'), tr('Balance'),
+                   tr('Office days'), tr('Remote days'), tr('Hybrid days'), tr('Trip days')] + (
                        [tr('Meal vouchers')] if total.vouchers is not None else [])
         rows = [(month_name(m.month) + (f' ({tr("to")} {formats(self.conn).d_short(m.row.to_date)})'
                                         if m.row.to_date else ''), m.row) for m in months] + [(tr('Total'), total)]
         return headers, [[name, fmt_hours(r.contratto), fmt_hours(r.lavorate), fmt_hours(r.permessi),
-                          fmt_hours(r.extra, signed=True), fmt_hours(r.netto, signed=True), str(r.office_days),
+                          str(r.ferie), fmt_hours(r.extra, signed=True), fmt_hours(r.netto, signed=True), str(r.office_days),
                           str(r.remote_days), str(r.hybrid_days), str(r.trip_days)]
                          + ([str(r.vouchers)] if total.vouchers is not None else []) for name, r in rows]
 
@@ -535,14 +536,14 @@ class HomePage(QWidget):
             return
         with open(path, 'w', newline='', encoding='utf-8-sig') as f:
             w = csv.writer(f, delimiter=';')
-            w.writerow(['month', 'contract_min', 'worked_min', 'leave_min', 'extra_min', 'balance_min', 'office_days',
-                        'remote_days', 'hybrid_days', 'trip_days', 'meal_vouchers'])
+            w.writerow(['month', 'contract_min', 'worked_min', 'leave_min', 'holiday_days', 'extra_min', 'balance_min',
+                        'office_days', 'remote_days', 'hybrid_days', 'trip_days', 'meal_vouchers'])
             for m in months:
                 r = m.row
-                w.writerow([f'{year}-{m.month:02d}', r.contratto, r.lavorate, r.permessi, r.extra, r.netto,
-                            r.office_days, r.remote_days, r.hybrid_days, r.trip_days, r.vouchers])
-            w.writerow(['total', total.contratto, total.lavorate, total.permessi, total.extra, total.netto,
-                        total.office_days, total.remote_days, total.hybrid_days, total.trip_days, total.vouchers])
+                w.writerow([f'{year}-{m.month:02d}', r.contratto, r.lavorate, r.permessi, r.ferie, r.extra,
+                            r.netto, r.office_days, r.remote_days, r.hybrid_days, r.trip_days, r.vouchers])
+            w.writerow(['total', total.contratto, total.lavorate, total.permessi, total.ferie, total.extra,
+                        total.netto, total.office_days, total.remote_days, total.hybrid_days, total.trip_days, total.vouchers])
 
     def _export_pdf(self, year: int, months: list, total):
         """The whole report (figures, charts and table) as a PDF, always in the light colours."""

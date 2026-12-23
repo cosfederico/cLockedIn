@@ -37,9 +37,9 @@ def test_month_to_date_and_markdown():
 
     rows = year_report(conn, 2026, now=now)
     md = to_markdown(rows)
-    assert md.splitlines()[0] == ('| Mese | Contratto | Lavorate | Permessi | Extra | Netto | Giorni in sede | '
+    assert md.splitlines()[0] == ('| Mese | Contratto | Lavorate | Permessi | Ferie | Extra | Netto | Giorni in sede | '
                                   'Giorni da remoto | Giorni ibridi | Giorni in trasferta |')
-    assert '| Giugno (al 03/06) | 24 | 22:30 | 4 | +2:30 | +2:30 | 1 | 1 | 1 | 0 |' in md
+    assert '| Giugno (al 03/06) | 24 | 22:30 | 4 | 0 | +2:30 | +2:30 | 1 | 1 | 1 | 0 |' in md
     assert 'Media mensile: 1,0 giorni in sede, 1,0 da remoto, 1,0 ibridi, 0,0 in trasferta' in md
     assert '**Totale**' in md
 
@@ -72,3 +72,17 @@ def test_meal_vouchers():
     assert month_row(conn, 2026, 6, now=now).vouchers == 5
     md = to_markdown(year_report(conn, 2026, now=now))
     assert md.splitlines()[0].endswith('| Buoni pasto |') and '| **5** |' in md
+
+
+def test_ferie_days():
+    conn = setup()
+    now = dt.date(2026, 6, 4)
+    work(conn, dt.date(2026, 6, 1), STD, now)
+    db.set_day(conn, dt.date(2026, 6, 2), 'permesso_full', permessi_min=480)
+    db.set_day(conn, dt.date(2026, 6, 3), 'ferie')
+    db.set_day(conn, dt.date(2026, 6, 5), 'festivita')
+    db.set_day(conn, dt.date(2026, 6, 6), 'ferie')  # a Saturday: no contract hours
+    db.set_day(conn, dt.date(2026, 6, 30), 'ferie')  # booked: counted already, like on the sheets
+    r = month_row(conn, 2026, 6, now=now)
+    assert (r.contratto, r.permessi, r.ferie, r.netto, r.extra) == (960, 0, 3, 0, 0)
+    assert year_report(conn, 2026, now=now)[-1].ferie == 3

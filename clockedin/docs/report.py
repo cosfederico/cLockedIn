@@ -1,4 +1,4 @@
-"""Hours report: Mese | Contratto | Lavorate | Permessi | Extra | Netto (plan §6.5) | days: office, remote, hybrid,
+"""Hours report: Mese | Contratto | Lavorate | Permessi | Ferie | Extra | Netto (plan §6.5) | days: office, remote, hybrid,
 business trip."""
 import calendar as _cal
 import datetime as dt
@@ -8,7 +8,7 @@ from clockedin.db import HYBRID, OFFICE, REMOTE, TRIP, day_places, get_setting, 
 from clockedin.docs.labels import LABELS, labels
 from clockedin.fmt import Formats
 from clockedin.model import fmt_hours
-from clockedin.rules import COUNTED_STATUSES, Calendar, Schedule, day_figures, default_kind, load_schedule
+from clockedin.rules import COUNTED_STATUSES, Calendar, Schedule, day_figures, default_kind, first_uncounted, load_schedule
 
 MONTHS = LABELS['it']['months']  # Italian defaults for callers without a connection
 HEADER = LABELS['it']['report_head']
@@ -19,7 +19,9 @@ class ReportRow:
     label: str
     contratto: int = 0
     lavorate: int = 0
-    permessi: int = 0
+    permessi: int = 0  # hours of leave on working days
+    ferie: int = 0  # days: whole days off, holiday or full-day leave, booked ones to the month end too, like the sheets
+    full_leave: int = 0  # minutes of full-day leave, inside contratto (days counted so far)
     extra: int = 0
     to_date: dt.date | None = None  # last day counted when the month is not complete
     office_days: int = 0  # days worked at the office only
@@ -30,12 +32,14 @@ class ReportRow:
 
     @property
     def netto(self) -> int:
-        return self.lavorate + self.permessi - self.contratto
+        return self.lavorate + self.permessi + self.full_leave - self.contratto
 
     def add(self, other: 'ReportRow') -> None:
         self.contratto += other.contratto
         self.lavorate += other.lavorate
         self.permessi += other.permessi
+        self.ferie += other.ferie
+        self.full_leave += other.full_leave
         self.extra += other.extra
         self.office_days += other.office_days
         self.remote_days += other.remote_days
@@ -47,17 +51,19 @@ class ReportRow:
 
 def month_row(conn, year: int, month: int, *, schedule: Schedule | None = None, calendar: Calendar | None = None,
               now: dt.date | None = None) -> ReportRow | None:
-    """Figures for one month, counting days before today only (§2.5). None if the month has not started."""
+    """Figures for one month, counting days before today, and today once complete (§2.5). None if the month
+    has not started."""
     schedule = schedule or load_schedule(conn)
     calendar = calendar or Calendar.from_settings(conn)
     now = now or today(conn)
     first = dt.date(year, month, 1)
     month_end = dt.date(year, month, _cal.monthrange(year, month)[1])
-    last = min(month_end, now - dt.timedelta(days=1))
+    last = min(month_end, first_uncounted(conn, now, schedule, calendar) - dt.timedelta(days=1))
     if last < first:
         return None
     rng = (first.isoformat(), last.isoformat())
-    days = {r['date']: r for r in conn.execute('SELECT * FROM day WHERE date BETWEEN ? AND ?', rng)}
+    days = {r['date']: r for r in conn.execute('SELECT * FROM day WHERE date BETWEEN ? AND ?',
+                                               (rng[0], month_end.isoformat()))}
     segs: dict[str, list] = {}
     for s in conn.execute(f'SELECT date, start, "end" FROM segment WHERE date BETWEEN ? AND ? AND status IN '
                           f'{COUNTED_STATUSES} AND "end" IS NOT NULL', rng):
@@ -76,9 +82,12 @@ def month_row(conn, year: int, month: int, *, schedule: Schedule | None = None, 
         place = by_day[key].place if key in by_day else None
         earned = (f.worked > 0 and f.worked >= min_worked and (not office_only or place in (OFFICE, HYBRID))
                   ) if vouchers else None
-        row.add(ReportRow('', f.contract, f.worked, f.permessi, f.extra,
+        full = f.permessi if kind == 'permesso_full' else 0
+        row.add(ReportRow('', f.contract, f.worked, f.permessi - full, full_leave=full, extra=f.extra,
                           vouchers=None if earned is None else int(earned)))
         date += dt.timedelta(days=1)
+    row.ferie = sum(day_figures(dt.date.fromisoformat(key), d['kind'], [], d['permessi_min'], schedule).ferie
+                    for key, d in days.items())
     if vouchers and row.vouchers is None:
         row.vouchers = 0
     places = [p.place for p in by_day.values()]
@@ -112,7 +121,7 @@ def to_markdown(rows: list[ReportRow], f: Formats = Formats(), lab: dict = LABEL
     """Table in the fixed column order; the last row is the total (bold). Netto != Extra months are explained."""
     def cells(r: ReportRow) -> list[str]:
         label = r.label + (f" ({lab['to_date']} {f.d_short(r.to_date)})" if r.to_date else '')
-        return [label, fmt_hours(r.contratto), fmt_hours(r.lavorate), fmt_hours(r.permessi),
+        return [label, fmt_hours(r.contratto), fmt_hours(r.lavorate), fmt_hours(r.permessi), str(r.ferie),
                 fmt_hours(r.extra, signed=True), fmt_hours(r.netto, signed=True), str(r.office_days),
                 str(r.remote_days), str(r.hybrid_days), str(r.trip_days)] + (
                     [str(r.vouchers)] if r.vouchers is not None else [])

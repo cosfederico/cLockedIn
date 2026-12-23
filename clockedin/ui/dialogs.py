@@ -14,13 +14,14 @@ from clockedin import day_edit as de
 from clockedin.archive import store
 from clockedin.db import get_setting, set_setting, today
 from clockedin.docs.build_docx import PAGE_SIZES_CM
-from clockedin.docs.labels import LANGUAGES
+from clockedin.docs.labels import LANGUAGES, labels
 from clockedin.docs.pdf import PdfUnavailable, find_soffice
 from clockedin.importers import legacy_import as li
 from clockedin.fmt import DATE_FORMATS, Formats, formats
 from clockedin.i18n import APP_LANGUAGES
 from clockedin.model import fmt_hours
 from clockedin.ui.widgets import CountryBox, DateField, LocationCheck, PlaceList, Switch, TimeEdit
+from clockedin.ui.month_model import KIND_TEXT
 from clockedin.ui.translator import tr_error
 
 ACTIVITIES = {'office': N_('Office'), 'remote': N_('Remote'), 'trip': N_('Business trip'),
@@ -183,13 +184,23 @@ class AbsenceDialog(QDialog):
             row.addWidget(w)
         row.addStretch()
         self.worked = QCheckBox(self.tr('Worked anyway (e.g. remotely): keep as a working day'))
+        self.label = QLineEdit()
+        self.label.setToolTip(self.tr('Only for these days; the usual texts are in Settings, Documents'))
+        row = conn.execute('SELECT kind, label FROM day WHERE date = ?', (first.isoformat(),)).fetchone()
+        if row and first == last:  # an absence already set: change it from what it is
+            i = self.kind.findData({'permesso_full': 'permesso'}.get(row['kind'], row['kind']))
+            if i >= 0:
+                self.kind.setCurrentIndex(i)
+                self.label.setText(row['label'] or '')
         form.addRow(self.tr('Type'), self.kind)
         form.addRow(self.tr('From'), self.first)
         form.addRow(self.tr('To'), self.last)
         form.addRow('', self.partial)
         form.addRow(self.tr('Hours'), hours)
         form.addRow('', self.worked)
+        form.addRow(self.tr('Text in the documents'), self.label)
         form.addRow(_buttons(self))
+        self.worked.toggled.connect(self._sync)
         self.kind.currentIndexChanged.connect(self._sync)
         self.partial.toggled.connect(self._sync)
         for w in (self.leave_from, self.leave_to):
@@ -209,6 +220,9 @@ class AbsenceDialog(QDialog):
                 self.leave_from.set_value(de.hhmm(win[0][0]))
                 self.leave_to.set_value(de.hhmm(win[0][1]))
         self.worked.setEnabled(sick)
+        self.label.setEnabled(not on and not (sick and self.worked.isChecked()))  # whole days off only
+        kind = 'permesso_full' if permesso else self.kind.currentData()
+        self.label.setPlaceholderText(labels(self.conn)['kind_labels'][kind])
         self._update_hours()
 
     def _update_hours(self):
@@ -227,7 +241,8 @@ class AbsenceDialog(QDialog):
             interval = (self.leave_from.value(), self.leave_to.value()) if self.leave_from.isEnabled() else None
             changed = de.set_absence(self.conn, self.first.value(), self.last.value(), self.kind.currentData(),
                                      self.schedule, self.calendar, interval=interval,
-                                     sick_but_worked=self.worked.isEnabled() and self.worked.isChecked())
+                                     sick_but_worked=self.worked.isEnabled() and self.worked.isChecked(),
+                                     label=self.label.text().strip() or None)
         except ValueError as e:
             QMessageBox.warning(self, self.windowTitle(), tr_error(e))
             return
@@ -492,6 +507,20 @@ class SettingsDialog(QDialog):
             box.setCurrentIndex(max(0, box.findData(get_setting(conn, key))))
         docs.addRow(self.tr('Document language'), self.doc_language)
         docs.addRow(self.tr('Page size'), self.page)
+        head = QLabel(self.tr('Text for days off'))
+        head.setObjectName('H2')
+        docs.addRow(head)
+        own = get_setting(conn, 'doc.absence_labels')
+        self.absence_labels = {kind: QLineEdit(own.get(kind, '')) for kind in KIND_TEXT}
+        for kind, edit in self.absence_labels.items():
+            edit.setToolTip(self.tr('Empty: the usual text. To change a single day, use Mark absence on it'))
+            docs.addRow(self.tr(KIND_TEXT[kind]), edit)
+
+        def usual_texts():
+            for kind, edit in self.absence_labels.items():
+                edit.setPlaceholderText(labels(lang=self.doc_language.currentData())['kind_labels'][kind])
+        self.doc_language.currentIndexChanged.connect(usual_texts)
+        usual_texts()
         look = self.tab(self.tr('Appearance'), 'eye')
         self.theme = QComboBox()
         for key, text in (('system', self.tr('Same as Windows')), ('light', self.tr('Light')), ('dark', self.tr('Dark'))):
@@ -791,6 +820,8 @@ class SettingsDialog(QDialog):
                            ('display.theme', self.theme.currentData()),
                            ('app.language', self.app_language.currentData()),
                            ('doc.language', self.doc_language.currentData()),
+                           ('doc.absence_labels', {kind: edit.text().strip() for kind, edit
+                                                   in self.absence_labels.items() if edit.text().strip()}),
                            ('location.offices', offices),
                            ('location.homes', homes),
                            *((k, box.isChecked()) for k, box in self.checks.items()),
