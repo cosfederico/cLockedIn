@@ -3,7 +3,7 @@
 Notable changes to cLockedIn, newest first. Versions follow [semantic versioning](https://semver.org). Each release
 is on [GitHub](https://github.com/cosfederico/cLockedIn/releases) with its Windows installer.
 
-## Unreleased
+## 1.4.0 — 2026-12-23
 
 ### Fixed
 - Today counts as soon as it is complete (clocked out, autofilled, or a day off): it was missing from the Real sheet

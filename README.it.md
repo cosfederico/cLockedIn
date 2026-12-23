@@ -223,8 +223,12 @@ dati e archivio restano.
 
 ## Novità
 
-Versione attuale: **1.3.1**. Il meglio:
+Versione attuale: **1.4.0**. Il meglio:
 
+- **Ferie contate**: i fogli sommano le ferie in giorni, e scegli tu cosa scrivono per ogni tipo di assenza, o per un
+  singolo giorno.
+- **L'autocompilazione finisce la giornata**: solo l'entrata, o fino al pranzo, il resto viene dal tuo orario. I tuoi
+  orari restano.
 - **In sede o da remoto dalla posizione** (facoltativo): controllata quando timbri l'entrata; la tua posizione non
   viene mai salvata. Scegli le sedi sulla mappa, provala in *Impostazioni → Posizione*.
 - **Hai timbrato l'uscita?** Se lasci la sede mentre lavori l'app te lo chiede, e lo stesso per la pausa pranzo.
