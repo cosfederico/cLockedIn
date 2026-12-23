@@ -4,10 +4,10 @@ from clockedin.db import get_setting
 LABELS = {
     'it': {
         'head': {'DATA': 'DATA', 'MATTINO': 'MATTINO', 'POMERIGGIO': 'POMERIGGIO', 'SERA': 'SERA',
-                 'ENTRATA': 'ENTRATA', 'USCITA': 'USCITA', 'ORE': 'ORE', 'PERMESSI': 'PERMESSI', 'LUOGO': 'LUOGO',
-                 'TOT': 'TOT'},
+                 'ENTRATA': 'ENTRATA', 'USCITA': 'USCITA', 'ORE': 'ORE', 'PERMESSI': 'PERMESSI', 'FERIE': 'FERIE',
+                 'LUOGO': 'LUOGO', 'TOT': 'TOT'},
         'kind_labels': {'ferie': 'FERIE', 'festivita': 'FESTIVITÀ', 'malattia': 'MALATTIA', 'absence': 'ASSENZA',
-                        'permesso_full': 'PERMESSI'},
+                        'permesso_full': 'FERIE'},
         'kind_names': {'workday': 'giorno lavorativo', 'weekend': 'giorno non lavorativo', 'ferie': 'ferie',
                        'festivita': 'festività', 'malattia': 'malattia', 'absence': 'assenza',
                        'permesso_full': 'permesso'},
@@ -24,7 +24,7 @@ LABELS = {
         'early': 'Uscita anticipata', 'not_worked': 'Non lavorato', 'leave': 'Permesso',
         'schedule_diff': 'Differenza orario reale/contratto', 'shortfall_group': 'Ritardi / uscite anticipate',
         'leave_group': 'Permessi',
-        'report_head': ['Mese', 'Contratto', 'Lavorate', 'Permessi', 'Extra', 'Netto', 'Giorni in sede',
+        'report_head': ['Mese', 'Contratto', 'Lavorate', 'Permessi', 'Ferie', 'Extra', 'Netto', 'Giorni in sede',
                         'Giorni da remoto', 'Giorni ibridi', 'Giorni in trasferta'], 'to_date': 'al',
         'report_average': 'Media mensile: {office} giorni in sede, {remote} da remoto, {hybrid} ibridi, {trip} in '
                           'trasferta',
@@ -33,10 +33,10 @@ LABELS = {
     },
     'en': {
         'head': {'DATA': 'DATE', 'MATTINO': 'MORNING', 'POMERIGGIO': 'AFTERNOON', 'SERA': 'EVENING',
-                 'ENTRATA': 'IN', 'USCITA': 'OUT', 'ORE': 'HOURS', 'PERMESSI': 'LEAVE', 'LUOGO': 'PLACE',
-                 'TOT': 'TOTAL'},
+                 'ENTRATA': 'IN', 'USCITA': 'OUT', 'ORE': 'HOURS', 'PERMESSI': 'LEAVE', 'FERIE': 'HOLIDAY',
+                 'LUOGO': 'PLACE', 'TOT': 'TOTAL'},
         'kind_labels': {'ferie': 'HOLIDAY', 'festivita': 'PUBLIC HOLIDAY', 'malattia': 'SICK', 'absence': 'ABSENCE',
-                        'permesso_full': 'LEAVE'},
+                        'permesso_full': 'HOLIDAY'},
         'kind_names': {'workday': 'working day', 'weekend': 'non-working day', 'ferie': 'holiday',
                        'festivita': 'public holiday', 'malattia': 'sick', 'absence': 'absence',
                        'permesso_full': 'leave'},
@@ -52,7 +52,7 @@ LABELS = {
         'total_extra': 'Total extra (Real − Contract)', 'late': 'Late arrival', 'early': 'Early exit',
         'not_worked': 'Not worked', 'leave': 'Leave', 'schedule_diff': 'Real/contract schedule difference',
         'shortfall_group': 'Late arrivals / early exits', 'leave_group': 'Leave',
-        'report_head': ['Month', 'Contract', 'Worked', 'Leave', 'Extra', 'Net', 'Office days', 'Remote days',
+        'report_head': ['Month', 'Contract', 'Worked', 'Leave', 'Holiday days', 'Extra', 'Net', 'Office days', 'Remote days',
                         'Hybrid days', 'Trip days'], 'to_date': 'to',
         'report_average': 'Monthly average: {office} days at the office, {remote} remote, {hybrid} hybrid, {trip} on '
                           'business trips',
@@ -64,6 +64,8 @@ LANGUAGES = {'it': 'Italiano', 'en': 'English'}
 
 
 def labels(conn=None, lang: str | None = None) -> dict:
-    """The labels of the document language (default Italian)."""
+    """The labels of the document language (default Italian), with the user's own texts for days off."""
     lang = lang or (get_setting(conn, 'doc.language') if conn is not None else 'it')
-    return LABELS.get(lang, LABELS['it'])
+    lab = LABELS.get(lang, LABELS['it'])
+    own = get_setting(conn, 'doc.absence_labels') if conn is not None else {}
+    return {**lab, 'kind_labels': {**lab['kind_labels'], **own}}

@@ -20,7 +20,7 @@ HEADER_ALIASES = {'DATA': 'DATA', 'MATTINO': 'MATTINO', 'MATTINA': 'MATTINO', 'P
                   'SERA': 'SERA', 'ORE': 'ORE', 'PERMESSI': 'PERMESSI', 'FERIE': 'FERIE', 'LUOGO': 'LUOGO',
                   # the app's own documents in English
                   'DATE': 'DATA', 'MORNING': 'MATTINO', 'AFTERNOON': 'POMERIGGIO', 'EVENING': 'SERA',
-                  'HOURS': 'ORE', 'LEAVE': 'PERMESSI', 'PLACE': 'LUOGO'}
+                  'HOURS': 'ORE', 'LEAVE': 'PERMESSI', 'HOLIDAY': 'FERIE', 'PLACE': 'LUOGO'}
 PAIRS = ('MATTINO', 'POMERIGGIO', 'SERA')  # each spans two grid columns: ENTRATA, USCITA
 
 _DATE = re.compile(r'(\d\d)/(\d\d)/(\d{4})')

@@ -19,7 +19,7 @@ from clockedin.docs.labels import LABELS, labels
 from clockedin.fmt import Formats, formats
 from clockedin.model import DAY, Interval, fmt_hours, subtract, to_interval, total, union
 from clockedin.rules import (CONTRACT_KINDS, COUNTED_STATUSES, Calendar, DayFigures, Schedule, day_figures, default_kind,
-                             intervals_of, load_schedule)
+                             first_uncounted, intervals_of, load_schedule)
 
 IT = LABELS['it']  # Italian defaults, also used as names by callers that don't pass a language
 HEAD, KIND_LABELS, KIND_NAMES = IT['head'], IT['kind_labels'], IT['kind_names']
@@ -49,9 +49,14 @@ class DayView:
     permessi: int
     segments: list[Seg]
     figures: DayFigures
-    future: bool  # today or later: the Real doc shows no work yet (§2.5)
+    future: bool  # not over yet (today counts once complete): the Real doc shows no work (§2.5)
     located: bool = False  # the place was confirmed by a location check
     site: str | None = None  # the office's name, when known and chosen to be shown (location.show_site)
+    label: str | None = None  # the user's own text for this day off, instead of the kind's
+
+    def absence(self, lab: dict = IT) -> str:
+        """The text of a day off."""
+        return self.label or lab['kind_labels'][self.kind]
 
     def place(self, lab: dict = IT) -> str:
         """The LUOGO text: 'In sede · HQ' with the office's name."""
@@ -72,6 +77,7 @@ def load_month(conn, year: int, month: int, schedule: Schedule, calendar: Calend
                           ' AND "end" IS NOT NULL ORDER BY date, start', rng):
         segs.setdefault(s['date'], []).append(Seg(s['start'], s['end'], s['activity'], s['note'],
                                                   bool(s['note_private']), s['source'], s['evidence']))
+    open_from = first_uncounted(conn, now, schedule, calendar)
     places, sites = day_places(conn, first, last), get_setting(conn, 'location.show_site')
     out = []
     for n in range(last.day):
@@ -82,8 +88,8 @@ def load_month(conn, year: int, month: int, schedule: Schedule, calendar: Calend
         day_segs = segs.get(key, [])
         fig = day_figures(date, kind, [(s.start, s.end) for s in day_segs], permessi, schedule)
         p = places.get(key)
-        out.append(DayView(date, kind, p and p.place, permessi, day_segs, fig, date >= now, bool(p and p.located),
-                           p.site if p and sites else None))
+        out.append(DayView(date, kind, p and p.place, permessi, day_segs, fig, date >= open_from, bool(p and p.located),
+                           p.site if p and sites else None, d['label'] if d else None))
     return out
 
 
@@ -154,22 +160,24 @@ def _hours(m: int) -> str:
 def _header(real: bool, lab: dict = IT) -> list[Row]:
     h = lab['head']
     pairs = ('MATTINO', 'POMERIGGIO') + (('SERA',) if real else ())
-    top = [Cell(h['DATA'])] + [Cell(h[p], span=2) for p in pairs] + _cells(h['ORE'], h['PERMESSI'], h['LUOGO'])
-    sub = [Cell()] + _cells(h['ENTRATA'], h['USCITA']) * len(pairs) + _cells('', '', '')
+    top = [Cell(h['DATA'])] + [Cell(h[p], span=2) for p in pairs] + _cells(h['ORE'], h['PERMESSI'], h['FERIE'], h['LUOGO'])
+    sub = [Cell()] + _cells(h['ENTRATA'], h['USCITA']) * len(pairs) + _cells('', '', '', '')
     return [Row(top, 'header'), Row(sub, 'header')]
 
 
-def _total(ncols: int, ore_col: int, ore: int, permessi: int, lab: dict = IT) -> Row:
+def _total(ncols: int, ore_col: int, ore: int, permessi: int, ferie: int, lab: dict = IT) -> Row:
     cells = [Cell() for _ in range(ncols)]
     cells[4].text, cells[ore_col].text, cells[ore_col + 1].text = lab['head']['TOT'], fmt_hours(ore), _hours(permessi)
+    cells[ore_col + 2].text = str(ferie or '')
     return Row(cells, 'plain')
 
 
-def _merge_absence_blocks(rows: list[Row], span: int) -> None:
-    """Consecutive full-row absences with the same label become one vertical merge (blocks break at weekends)."""
+def _merge_absence_blocks(rows: list[Row]) -> None:
+    """Consecutive days off without work and with the same text become one vertical merge (blocks break at
+    weekends)."""
     head = None
     for row in rows:
-        c = row.cells[1] if len(row.cells) == 2 and row.cells[1].span == span else None
+        c = row.cells[1] if row.cells[1].span > 4 else None  # 4: a day off with work
         if c and head and head.text == c.text:
             head.vmerge, c.vmerge, c.text = 'restart', 'continue', ''
         else:
@@ -178,18 +186,14 @@ def _merge_absence_blocks(rows: list[Row], span: int) -> None:
 
 def contract_rows(views: list[DayView], schedule: Schedule, f: Formats = Formats(), lab: dict = IT) -> list[Row]:
     rows = _header(False, lab)
-    kinds = lab['kind_labels']
     body = []
     for v in views:
         date, luogo = f.d(v.date), v.place(lab)
-        if v.kind in FULL_ABSENCE and v.kind != 'permesso_full':
-            body.append(Row([Cell(date), Cell(kinds[v.kind], span=7)]))
-            continue
-        if v.kind == 'permesso_full':
-            body.append(Row([Cell(date), Cell(kinds[v.kind], span=5), Cell(_hours(v.permessi)), Cell(luogo)]))
+        if v.kind in FULL_ABSENCE:
+            body.append(Row([Cell(date), Cell(v.absence(lab), span=8)]))
             continue
         if v.kind != 'workday':
-            body.append(Row(_cells(date, *[''] * 7)))
+            body.append(Row(_cells(date, *[''] * 8)))
             continue
         contract = schedule_intervals(schedule.contract(v.date))
         if v.permessi:  # partial permesso: real times within the contract schedule
@@ -201,41 +205,40 @@ def contract_rows(views: list[DayView], schedule: Schedule, f: Formats = Formats
             m, a, _ = split_slots(printed, printed)
             dash = False
         body.append(Row(_cells(date, *pair(m, dash, f.t), *pair(a, dash, f.t), fmt_hours(v.figures.contract_ore),
-                               _hours(v.permessi), luogo)))
-    _merge_absence_blocks(body, 7)
-    return rows + body + [_total(8, 5, sum(v.figures.contract_ore for v in views), sum(v.permessi for v in views),
-                                 lab)]
+                               _hours(v.permessi), '', luogo)))
+    _merge_absence_blocks(body)
+    return rows + body + [_total(9, 5, sum(v.figures.contract_ore for v in views),
+                                 sum(v.permessi for v in views if v.kind not in FULL_ABSENCE),
+                                 sum(v.figures.ferie for v in views), lab)]
 
 
 def real_rows(views: list[DayView], schedule: Schedule, f: Formats = Formats(), lab: dict = IT) -> list[Row]:
     rows = _header(True, lab)
-    kinds = lab['kind_labels']
     body = []
     for v in views:
         date, luogo = f.d(v.date), v.place(lab)
         worked = [] if v.future else v.worked
         if v.kind in FULL_ABSENCE and not worked:
-            if v.kind == 'permesso_full':
-                body.append(Row([Cell(date), Cell(kinds[v.kind], span=7), Cell(_hours(v.permessi)),
-                                 Cell(luogo)]))
-            else:
-                body.append(Row([Cell(date), Cell(kinds[v.kind], span=9)]))
+            body.append(Row([Cell(date), Cell(v.absence(lab), span=10)]))
             continue
         if v.future:
-            body.append(Row(_cells(date, *[''] * 9)))
+            body.append(Row(_cells(date, *[''] * 10)))
             continue
         ore, perm = _hours(total(worked)), _hours(v.permessi)
         if v.kind in FULL_ABSENCE:  # absence with some work: label over MATTINO..POMERIGGIO, work in SERA
-            body.append(Row([Cell(date), Cell(kinds[v.kind], span=4), *_cells(*pair(worked, t=f.t), ore, perm,
-                                                                                   luogo)]))
+            body.append(Row([Cell(date), Cell(v.absence(lab), span=4), *_cells(*pair(worked, t=f.t), ore, '',
+                                                                                   str(v.figures.ferie or ''), luogo)]))
             continue
         ref = schedule_intervals(schedule.standard(v.date) or schedule.reference())
         m, a, e = split_slots(worked, ref)
         dash = bool(worked) and v.kind == 'workday'
-        body.append(Row(_cells(date, *pair(m, dash, f.t), *pair(a, dash, f.t), *pair(e, t=f.t), ore, perm, luogo)))
-    _merge_absence_blocks(body, 9)
+        body.append(Row(_cells(date, *pair(m, dash, f.t), *pair(a, dash, f.t), *pair(e, t=f.t), ore, perm, '',
+                               luogo)))
+    _merge_absence_blocks(body)
     past = [v for v in views if not v.future]
-    return rows + body + [_total(10, 7, sum(total(v.worked) for v in past), sum(v.permessi for v in views), lab)]
+    return rows + body + [_total(11, 7, sum(total(v.worked) for v in past),
+                                 sum(v.permessi for v in views if v.kind not in FULL_ABSENCE),
+                                 sum(v.figures.ferie for v in views), lab)]
 
 
 # --- Detail document rows (plan §6.4) ----------------------------------------------------------------------
@@ -407,17 +410,22 @@ def month_context(conn, year: int, month: int, now: dt.date | None = None) -> Co
     return Context(schedule, views)
 
 
+def _weights(saved: list, cols: int) -> list:
+    """Column weights; ones saved before the FERIE column get it as wide as PERMESSI."""
+    return saved if len(saved) == cols else saved[:-1] + saved[-2:]
+
+
 def build_contract(conn, year: int, month: int, now: dt.date | None = None):
     ctx, f = month_context(conn, year, month, now), _fmt(conn)
     d = new_document(f, render_pattern(conn, get_setting(conn, 'doc.title_pattern'), year, month))
-    add_table(d, contract_rows(ctx.views, ctx.schedule, formats(conn), labels(conn)), f['col_weights.contract'], f)
+    add_table(d, contract_rows(ctx.views, ctx.schedule, formats(conn), labels(conn)), _weights(f['col_weights.contract'], 9), f)
     return d
 
 
 def build_real(conn, year: int, month: int, now: dt.date | None = None):
     ctx, f = month_context(conn, year, month, now), _fmt(conn)
     d = new_document(f, render_pattern(conn, get_setting(conn, 'doc.title_pattern'), year, month))
-    add_table(d, real_rows(ctx.views, ctx.schedule, formats(conn), labels(conn)), f['col_weights.real'], f)
+    add_table(d, real_rows(ctx.views, ctx.schedule, formats(conn), labels(conn)), _weights(f['col_weights.real'], 11), f)
     return d
 
 

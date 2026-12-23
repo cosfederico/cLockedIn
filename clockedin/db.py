@@ -176,6 +176,10 @@ MIGRATIONS = [
       FROM settings WHERE key = 'location.home' AND json_extract(value, '$.lat') IS NOT NULL;
     DELETE FROM settings WHERE key = 'location.home';
     """,
+    """
+    -- the text the documents show for this day off, instead of the one of its kind (doc.absence_labels)
+    ALTER TABLE day ADD COLUMN label TEXT;
+    """,
 ]
 
 AUDITED = {'day': '{r}.date', 'segment': '{r}.id', 'day_schedule_override': "{r}.date || '|' || {r}.scope"}
@@ -199,6 +203,7 @@ DEFAULT_SETTINGS = {
     'doc.filename_pattern': 'ORARIO_{SURNAME}_{Month}_{yy}{suffix}',
     'doc.detail_title_pattern': 'DETTAGLIO ORE EXTRA {SURNAME} {Month}-{yy}',
     'doc.detail.all_days': False,
+    'doc.absence_labels': {},  # day kind -> text for days off in the sheets; missing: the document language's
     # document formatting (plan §6.0); column widths are relative weights scaled to the page text width
     'doc.format.page_size': 'A4',
     'doc.format.orientation': 'portrait',
@@ -214,8 +219,8 @@ DEFAULT_SETTINGS = {
     'doc.format.align': ['center', 'center'],  # horizontal, vertical
     'doc.format.row_height_cm': 0.8,
     'doc.format.table_style': 'Table Grid',
-    'doc.format.col_weights.contract': [1388] * 7 + [1580],
-    'doc.format.col_weights.real': [1388] + [1084] * 8 + [1234],
+    'doc.format.col_weights.contract': [1580] + [1560] * 4 + [850, 1560, 1100, 1400],  # dates and headers on one line
+    'doc.format.col_weights.real': [1540] + [1084] * 9 + [1234],
     'doc.format.fixed_layout': True,
     # background behaviour (plan §8)
     'app.first_run': None,  # date of the first launch: the missing-entry check never looks before it
@@ -411,17 +416,19 @@ def set_override(conn, date: dt.date, scope: str, intervals, show=True, note=Non
                      (date.isoformat(), scope, _check_intervals(intervals), int(show), note))
 
 
-def set_day(conn, date: dt.date, kind: str, *, permessi_min=0, note=None, sick_but_worked=False) -> None:
+def set_day(conn, date: dt.date, kind: str, *, permessi_min=0, note=None, sick_but_worked=False,
+            label: str | None = None) -> None:
     if kind not in KINDS:
         raise ValueError(f'unknown day kind {kind!r}')
     if permessi_min < 0:
         raise ValueError('permessi_min < 0')
     with transaction(conn):
         # an upsert, not INSERT OR REPLACE: the audit then sees an update with the previous values
-        conn.execute('INSERT INTO day (date, kind, permessi_min, note, sick_but_worked) VALUES (?, ?, ?, ?, ?) '
+        conn.execute('INSERT INTO day (date, kind, permessi_min, note, sick_but_worked, label) '
+                     'VALUES (?, ?, ?, ?, ?, ?) '
                      'ON CONFLICT (date) DO UPDATE SET kind = excluded.kind, permessi_min = excluded.permessi_min, '
-                     'note = excluded.note, sick_but_worked = excluded.sick_but_worked',
-                     (date.isoformat(), kind, permessi_min, note, int(sick_but_worked)))
+                     'note = excluded.note, sick_but_worked = excluded.sick_but_worked, label = excluded.label',
+                     (date.isoformat(), kind, permessi_min, note, int(sick_but_worked), label))
 
 
 OFFICE, REMOTE, HYBRID, TRIP = 'In sede', 'Remoto', 'Ibrido', 'Trasferta'  # the day's place (document values)

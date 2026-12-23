@@ -121,7 +121,7 @@ class MonthModel(QAbstractTableModel):
         row = DayRow(v.date, v.kind, texts, future=v.date > self.now, segments=ds.main + ds.evening)
         absence = v.kind in b.FULL_ABSENCE
         if absence:
-            texts[1] = tr(KIND_TEXT[v.kind])
+            texts[1] = v.label or tr(KIND_TEXT[v.kind])
             row.state = 'absence'
             closed = [to_interval(r['start'], r['end']) for r in row.segments if r['end']]
             # no work: the label fills the row; with work it covers morning..afternoon, work in the evening columns
@@ -143,7 +143,7 @@ class MonthModel(QAbstractTableModel):
         texts[8] = fmt_hours(v.permessi) if v.permessi else ''
         texts[9] = (tr(PLACES.get(v.luogo, '')) + (f' · {v.site}' if v.site else '')) if v.luogo else ''
         row.located = v.located
-        if v.date < self.now and (v.worked or v.figures.contract) and v.figures.extra:  # today isn't over yet
+        if not v.future and (v.worked or v.figures.contract) and v.figures.extra:
             texts[10] = fmt_hours(v.figures.extra, signed=True)
         past = v.date < self.now
         no_times = not any(r['end'] for r in ds.main) and v.permessi < v.figures.contract
@@ -238,7 +238,8 @@ class MonthModel(QAbstractTableModel):
             return tr('Month not started yet')
         upto = f" ({tr('to')} {self.fm.d_short(r.to_date)})" if r.to_date else ''
         return (f"{tr('Contract')} {fmt_hours(r.contratto)} · {tr('Worked')} {fmt_hours(r.lavorate)} · "
-                f"{tr('Leave')} {fmt_hours(r.permessi)} · {tr('Extra')} {fmt_hours(r.extra, signed=True)} · "
+                f"{tr('Leave')} {fmt_hours(r.permessi)} · {tr('Holiday days')} {r.ferie} · "
+                f"{tr('Extra')} {fmt_hours(r.extra, signed=True)} · "
                 f"{tr('Net')} {fmt_hours(r.netto, signed=True)} · {tr('Office days')} {r.office_days} · "
                 f"{tr('Remote days')} {r.remote_days} · {tr('Hybrid days')} {r.hybrid_days}"
                 + (f" · {tr('Trip days')} {r.trip_days}" if r.trip_days else '')

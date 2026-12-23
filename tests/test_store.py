@@ -120,3 +120,14 @@ def test_delete_document(conn):
     assert path.exists() and conn.execute('SELECT count(*) FROM document').fetchone()[0] == 1
     store.delete_document(conn, doc_id)
     assert not path.exists() and conn.execute('SELECT count(*) FROM document').fetchone()[0] == 0
+
+
+def test_snapshot_hash_ignores_days_without_a_label():
+    """Documents made before days could have their own text must not become out of date."""
+    conn = new_db()
+    d = dt.date(2026, 7, 1)
+    db.set_day(conn, d, 'ferie')
+    plain = store.month_snapshot(conn, 2026, 7, NOW)
+    assert 'label' not in plain['days'][0]
+    db.set_day(conn, d, 'ferie', label='X')
+    assert store.month_snapshot(conn, 2026, 7, NOW)['hash'] != plain['hash']

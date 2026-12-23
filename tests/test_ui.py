@@ -119,9 +119,9 @@ def test_import_dialog(win, qapp, tmp_path):
     from clockedin.ui.dialogs import ImportDialog
     from test_legacy_docx import b, make_doc
     path = make_doc(tmp_path / 'm.docx', b._header(True), [
-        ['01/06/2026', '09:00', '13:00', '14:00', '18:00', '', '', '7', '', 'In sede'],
-        ['', '', '', '', 'TOT', '', '', '7', '', ''],
-    ], 10)
+        ['01/06/2026', '09:00', '13:00', '14:00', '18:00', '', '', '7', '', '', 'In sede'],
+        ['', '', '', '', 'TOT', '', '', '7', '', '', ''],
+    ], 11)
     from clockedin.ui.mapping_dialog import load_timesheets
     sheets, errors = load_timesheets(win.conn, [str(path), str(tmp_path / 'missing.docx')])
     assert len(sheets) == 1 and errors[0].startswith('missing.docx')
@@ -522,3 +522,23 @@ def test_about_shows_notes_only_for_a_newer_version(win, monkeypatch):
     d = AboutDialog(win, release=newer)
     assert not d.notes.isHidden() and not d.install_btn.isHidden()
     assert 'shiny' in d.notes.toPlainText() and 'old' not in d.notes.toPlainText()
+
+
+def test_absence_text_in_settings_and_dialog(win):
+    from clockedin.ui.dialogs import AbsenceDialog, SettingsDialog
+    s = SettingsDialog(win.conn)
+    assert s.absence_labels['permesso_full'].placeholderText() == 'FERIE'
+    s.absence_labels['permesso_full'].setText('PERMESSO')
+    s.accept()
+    assert db.get_setting(win.conn, 'doc.absence_labels') == {'permesso_full': 'PERMESSO'}
+    d = dt.date(2026, 6, 10)
+    dialog = lambda: AbsenceDialog(win.conn, win.model.schedule, win.model.calendar, d, d)  # noqa: E731
+    a = dialog()
+    a.kind.setCurrentIndex(a.kind.findData('permesso'))
+    assert a.label.placeholderText() == 'PERMESSO'
+    a.label.setText('ROL')
+    a.accept()
+    win.load(2026, 6)
+    assert cell(win, 10, 1) == 'ROL'
+    again = dialog()  # opens on what the day is
+    assert (again.kind.currentData(), again.label.text()) == ('permesso', 'ROL')

@@ -172,9 +172,9 @@ class MainWindow(QMainWindow):
         A('autofill', self.tr('Autofill'), 'bolt', self.autofill, None,
           self.tr('Fill working days without times with the contract schedule'))
         A('autofill_day', self.tr('Autofill day'), 'bolt', self.autofill_day, 'Ctrl+Shift+F',
-          self.tr('Fill the selected day with the contract schedule'))
+          self.tr('Complete the selected day with the contract schedule; times already set stay'))
         A('autofill_month', self.tr('Autofill month'), 'bolt', self.autofill_month, None,
-          self.tr('Fill every working day of the month without times with the contract schedule'))
+          self.tr('Complete every working day of the month with the contract schedule; times already set stay'))
         A('pick_date', self.tr('Go to date'), 'calendar', self.pick_date, 'Ctrl+G', self.tr('Jump to a day on the calendar'))
         A('review', self.tr('Review'), 'review', self.review, None, self.tr('Extra time found by imports: accept or reject it'))
         A('table', self.tr('Table'), 'table', lambda: self.set_mode('table'), 'Ctrl+1', self.tr('Month as a table'), True)
@@ -249,16 +249,6 @@ class MainWindow(QMainWindow):
         g.large(a['table'])
         g.large(a['week'])
 
-        imp = r.page(self.tr('Import'))
-        g = imp.group(self.tr('Timesheets'))
-        g.large(a['imp_sheets'])
-        g = imp.group(self.tr('Find extra time in'))
-        g.large(a['imp_calls'])
-        g.large(a['imp_timeline'])
-        g.large(a['imp_chat'])
-        g = imp.group(self.tr('Proposals'))
-        g.large(a['review'])
-
         docs = r.page(self.tr('Documents'))
         g = docs.group(self.tr('This month'))
         g.large(a['preview'], self._sheets_menu(lambda k, v: self.preview_draft(k, v, self.model.year,
@@ -273,6 +263,16 @@ class MainWindow(QMainWindow):
         g.large(a['extra_list'])
         g.large(a['history'])
         g.large(a['search'])
+
+        imp = r.page(self.tr('Import'))
+        g = imp.group(self.tr('Timesheets'))
+        g.large(a['imp_sheets'])
+        g = imp.group(self.tr('Find extra time in'))
+        g.large(a['imp_calls'])
+        g.large(a['imp_timeline'])
+        g.large(a['imp_chat'])
+        g = imp.group(self.tr('Proposals'))
+        g.large(a['review'])
 
         setup = r.page(self.tr('Setup'))
         g = setup.group(self.tr('Your work'))
@@ -706,13 +706,13 @@ class MainWindow(QMainWindow):
         menu.popup(anchor.mapToGlobal(anchor.rect().bottomLeft()))
 
     def autofill_month(self):
-        """Every working day of the shown month without times or leave (future ones too), with the contract schedule
-        and its variations; days already filled stay as they are."""
+        """Every working day of the shown month without leave (future ones too), with the contract schedule and its
+        variations: times already recorded stay, only what is missing is filled."""
         y, m = self.model.year, self.model.month
         first = dt.date(y, m, 1)
         last = dt.date(y + m // 12, m % 12 + 1, 1) - dt.timedelta(days=1)
         days = de.missing_days(self.conn, first, last, self.model.schedule, self.model.calendar,
-                               last + dt.timedelta(days=1))
+                               last + dt.timedelta(days=1), partial=True)
         name = f'{self.tr(MONTHS[m - 1])} {y}'
         if not days:
             self.statusBar().showMessage(self.tr('{month}: nothing to fill').format(month=name), 8000)
@@ -728,12 +728,13 @@ class MainWindow(QMainWindow):
 
     def autofill_day(self):
         """The selected day only, with the contract schedule: past, today or future (a day you know will go by the
-        schedule)."""
+        schedule). Times already recorded stay, only what is missing is filled."""
         d, now = self.current_date() or today(self.conn), today(self.conn)
         fm = formats(self.conn)
-        days = de.missing_days(self.conn, d, d, self.model.schedule, self.model.calendar, d + dt.timedelta(days=1))
+        days = de.missing_days(self.conn, d, d, self.model.schedule, self.model.calendar, d + dt.timedelta(days=1),
+                               partial=True)
         if not days:
-            self.statusBar().showMessage(self.tr('{date}: nothing to fill (it already has times or is not a working day)')
+            self.statusBar().showMessage(self.tr('{date}: nothing to fill (it is complete, has leave or is not a working day)')
                                          .format(date=fm.d(d)), 8000)
             return
         try:

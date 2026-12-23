@@ -114,6 +114,28 @@ def default_kind(date: dt.date, schedule: Schedule, calendar: Calendar) -> str:
     return 'festivita' if calendar.holiday(date) else 'workday'
 
 
+def first_uncounted(conn, now: dt.date, schedule: Schedule, calendar: Calendar) -> dt.date:
+    """First day whose hours are not counted yet: today while it is in progress, tomorrow once it is complete (a day
+    off, or clocked out after the lunch break, or enough hours for the contract)."""
+    row = conn.execute('SELECT kind, permessi_min FROM day WHERE date = ?', (now.isoformat(),)).fetchone()
+    kind = row['kind'] if row else default_kind(now, schedule, calendar)
+    segs = conn.execute(f'SELECT start, "end" FROM segment WHERE date = ? AND status IN {COUNTED_STATUSES}',
+                        (now.isoformat(),)).fetchall()
+    if any(s['end'] is None for s in segs):
+        return now
+    worked = intervals_of([(s['start'], s['end']) for s in segs])
+    if kind == 'workday':
+        hours = sorted(to_interval(s, e) for s, e in schedule.standard(now))
+        # one interval, no lunch break to tell from a clock-out: complete at the schedule end
+        after = hours[-1][0] + 1 if len(hours) > 1 else hours[-1][1] if hours else 0
+        leave = row['permessi_min'] if row else 0
+        done = (worked and worked[-1][1] >= after
+                or total(worked) + leave >= total(intervals_of(schedule.contract(now))))
+    else:
+        done = worked or kind != 'weekend'
+    return now + dt.timedelta(days=1) if done else now
+
+
 def intervals_of(times: Times) -> list[Interval]:
     return union(to_interval(s, e) for s, e in times)
 
@@ -127,6 +149,7 @@ class DayFigures:
     extra: int  # worked - contract_ore, signed
     out_of_schedule: list[Interval]
     shortfall: int  # so that total(out_of_schedule) - shortfall == extra
+    ferie: int = 0  # 1 for a whole working day off: holiday or full-day leave (not public holidays, sick)
 
     @property
     def netto(self) -> int:
@@ -144,5 +167,6 @@ def day_figures(date: dt.date, kind: str, segments: Times, permessi: int, schedu
     shortfall = contract - in_schedule - permessi if has_contract else 0
     if has_contract and permessi > contract:
         shortfall += permessi - contract  # keep the identity when permessi exceed the contract
+    ferie = int(kind in ('ferie', 'permesso_full') and bool(schedule.contract(date)))
     return DayFigures(total(worked), contract, permessi, contract_ore, total(worked) - contract_ore, out,
-                      shortfall)
+                      shortfall, ferie)

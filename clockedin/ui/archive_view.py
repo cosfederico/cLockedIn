@@ -104,7 +104,7 @@ class ArchiveDialog(QDialog):
     # --- overview ----------------------------------------------------------------------------------------
     def _overview(self):
         lay = self.page(self.tr('Overview'))
-        self.ov = make_table([self.tr(h) for h in ('Month', 'Contract', 'Worked', 'Leave', 'Extra', 'Net', 'Documents',
+        self.ov = make_table([self.tr(h) for h in ('Month', 'Contract', 'Worked', 'Leave', 'Holiday days', 'Extra', 'Net', 'Documents',
                                                     'Sent', 'Out of date', 'Incomplete days', 'Proposals')])
         self.ov.doubleClicked.connect(lambda ix: self._open_month(self.ov_rows[ix.row()].month))
         lay.addWidget(QLabel(self.tr('Double-click a month to open it.')))
@@ -113,8 +113,8 @@ class ArchiveDialog(QDialog):
     def load_overview(self):
         self.ov_rows = index.overview(self.conn, self.year.value())
         h = lambda m, s=False: fmt_hours(m, signed=s)  # noqa: E731
-        fill(self.ov, [[m.label, *((h(m.row.contratto), h(m.row.lavorate), h(m.row.permessi), h(m.row.extra, True),
-                                    h(m.row.netto, True)) if m.row else ('',) * 5),
+        fill(self.ov, [[m.label, *((h(m.row.contratto), h(m.row.lavorate), h(m.row.permessi), m.row.ferie,
+                                    h(m.row.extra, True), h(m.row.netto, True)) if m.row else ('',) * 6),
                         m.documents, m.sent, m.stale or '', m.incomplete or '', m.proposals or '']
                        for m in self.ov_rows])
 
@@ -335,7 +335,7 @@ class ArchiveDialog(QDialog):
         h = fmt_hours
         fill(self.d_table, [[self.fm.d(v.date), v.kind, h(v.figures.worked) if v.figures.worked else '',
                              h(v.figures.contract) if v.figures.contract else '', h(v.permessi) if v.permessi else '',
-                             h(v.figures.extra, signed=True) if v.figures.extra and v.date < now else '',
+                             h(v.figures.extra, signed=True) if v.figures.extra and not v.future else '',
                              v.luogo or '', notes.get(v.date.isoformat(), '')] for v in self.d_rows])
 
     # --- sources --------------------------------------------------------------------------------------------

@@ -50,11 +50,11 @@ class WeekView(QWidget):
         self.days = []
         for i in range(7):
             d = self.monday + dt.timedelta(days=i)
-            row = self.conn.execute('SELECT kind FROM day WHERE date = ?', (d.isoformat(),)).fetchone()
+            row = self.conn.execute('SELECT kind, label FROM day WHERE date = ?', (d.isoformat(),)).fetchone()
             kind = row['kind'] if row else default_kind(d, schedule, calendar)
             segs = [dict(r) for r in self.conn.execute(
                 "SELECT * FROM segment WHERE date = ? AND status != 'rejected' ORDER BY start", (d.isoformat(),))]
-            self.days.append({'date': d, 'kind': kind, 'segments': segs,
+            self.days.append({'date': d, 'kind': kind, 'label': row and row['label'], 'segments': segs,
                               'schedule': schedule_intervals(schedule.standard(d)) if kind == 'workday' else []})
         self.update()
 
@@ -200,7 +200,7 @@ class WeekView(QWidget):
             p.setPen(QPen(theme.color('accent') if d == now else text))
             label = f'{weekday(d)} {fm.d_short(d)}'
             if info['kind'] in FULL_ABSENCE:
-                label += '\n' + tr(KIND_TEXT[info['kind']])
+                label += '\n' + (info['label'] or tr(KIND_TEXT[info['kind']]))
             p.drawText(QRectF(col.left(), 2, col.width(), self.HEADER - 4), Qt.AlignCenter, label)
         if self._max_scroll() > 0:  # a slim position bar on the right
             track = self._body_h()

@@ -51,7 +51,7 @@ Check files from the command line:
 | `clockedin/model.py` | `HH:MM` and hours parsing/formatting; interval union/subtract/total, midnight crossing |
 | `clockedin/db.py` | SQLite schema with versioned migrations (`PRAGMA user_version`), settings (JSON values with defaults), schedule templates, day/segment writes with validation (no work recorded after today) |
 | `clockedin/rules.py` | Schedule resolution: base → contract variations → real variations, per-day overrides, and the Contract-doc printed times (Show). Holiday calendar (`holidays` package + user days off). Per-day figures: worked, contract, Contract-sheet ORE, signed extra, out-of-schedule intervals and shortfall (`out − shortfall = extra`) |
-| `clockedin/docs/report.py` | `Mese \| Contratto \| Lavorate \| Permessi \| Extra \| Netto` per month + total; the current month counts up to yesterday; Markdown output |
+| `clockedin/docs/report.py` | `Mese \| Contratto \| Lavorate \| Permessi \| Ferie \| Extra \| Netto` per month + total; the current month counts up to yesterday, or today once complete (`rules.first_uncounted`); Markdown output |
 | `clockedin/importers/legacy_import.py` | Reader rows → `day`/`segment` rows in two steps (`prepare` for a preview, `save`). Generic rules, nothing about specific files |
 
 Legacy import rules. Doubtful rows are imported and **flagged**, never asked about up front:
@@ -266,8 +266,8 @@ Error messages from the core are shown translated when they are fixed text; mess
 
 The look and the organisation follow familiar Office and Acrobat patterns (`clockedin/ui/theme.py`):
 
-- **Ribbon** (`ribbon.py`): a *File* menu and the tabs *Home* (go to, record, fill in, view), *Import*,
-  *Documents* (preview, generate, export, library, archive, report, look back) and *Setup*. Every button is an action with a
+- **Ribbon** (`ribbon.py`): a *File* menu and the tabs *Home* (go to, record, fill in, view),
+  *Documents* (preview, generate, export, library, archive, report, look back), *Import* and *Setup*. Every button is an action with a
   tooltip and, where it makes sense, a shortcut; double-click a ribbon tab to fold the ribbon. Search box at the top
   right (Ctrl+K).
 - **Document tabs** below the ribbon: *Home*, *Timesheet* (the month table or week, with the day panel and a message
@@ -309,8 +309,9 @@ The look and the organisation follow familiar Office and Acrobat patterns (`cloc
 - **Go to a date**: click the month or week title, or the calendar button next to it (Ctrl+G), and pick a day.
 - **Autofill one day**: the *Autofill day* button next to *Today*, or right-click a day in the table or the week view
   (past, today or future days: a day you know goes by the schedule). **Autofill month** fills every working day of
-  the month without times, future ones too, from the schedule and its variations. Future days can be filled in ahead like
-  any other; documents and reports count a day once it has passed. In the day panel the Delete key removes the selected
+  the month without leave, future ones too, from the schedule and its variations. Both keep the times already recorded
+  and fill only what is missing. Future days can be filled in ahead like any other; documents and reports count a day
+  once it has passed, and today once it is complete. In the day panel the Delete key removes the selected
   intervals.
 - **Light and dark themes** (a blue accent on neutral, soft greys), switched at once
   with the sun/moon button next to the search box, *Setup → Theme* or *Settings → Appearance* (also: same as

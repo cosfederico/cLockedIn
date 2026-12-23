@@ -26,19 +26,20 @@ def day(sheet, d):
 
 def test_real_layout(tmp_path):
     body = [
-        ['02/03/2026', '09:00', '13:00', '14:00', '18:10', '', '', '8:10', '', 'In sede'],
-        ['03/03/2026', Cell('FERIE', span=9, vmerge='restart')],
-        ['04/03/2026', Cell('09:00', span=9, vmerge='continue')],  # stale hidden text in a continuation cell
-        ['05/03/2026', '09:00-10:00', '12:00-13:00', '14:00', '18:00', '', '', '6', '2', 'Remoto'],
-        ['06/03/2026', '09:00', '13:00', '14:00', '18:12', '18:35-18:42', '22:13-23:11, 23:55-00:55', '10:17', '', ''],
-        ['07/03/20263', '', '', '', '', '', '', '', '', ''],  # typo in the year
-        ['08/03/2026', '', 'Malattia', '', '', '', '', '0', '', ''],  # label written in a time cell
-        ['10/03/2026', '09:00', '13:00', '14:00', '18:00', '', '', '8', '', ''],  # 09/03 missing
-        ['11/03/2026', Cell('', span=9)],  # merged without text
-        ['', '', '', '', 'TOT', '', '', '32:27', '2', ''],
+        ['02/03/2026', '09:00', '13:00', '14:00', '18:10', '', '', '8:10', '', '', 'In sede'],
+        ['03/03/2026', Cell('FERIE', span=10, vmerge='restart')],
+        ['04/03/2026', Cell('09:00', span=10, vmerge='continue')],  # stale hidden text in a continuation cell
+        ['05/03/2026', '09:00-10:00', '12:00-13:00', '14:00', '18:00', '', '', '6', '2', '', 'Remoto'],
+        ['06/03/2026', '09:00', '13:00', '14:00', '18:12', '18:35-18:42', '22:13-23:11, 23:55-00:55', '10:17', '', '', ''],
+        ['07/03/20263', '', '', '', '', '', '', '', '', '', ''],  # typo in the year
+        ['08/03/2026', '', 'Malattia', '', '', '', '', '0', '', '', ''],  # label written in a time cell
+        ['10/03/2026', '09:00', '13:00', '14:00', '18:00', '', '', '8', '', '', ''],  # 09/03 missing
+        ['11/03/2026', Cell('', span=10)],  # merged without text
+        ['', '', '', '', 'TOT', '', '', '32:27', '2', '2', ''],
     ]
-    s = read_sheet(make_doc(tmp_path / 'r.docx', b._header(True), body, 10))
-    assert s.columns == {'DATA': 0, 'MATTINO': 1, 'POMERIGGIO': 3, 'SERA': 5, 'ORE': 7, 'PERMESSI': 8, 'LUOGO': 9}
+    s = read_sheet(make_doc(tmp_path / 'r.docx', b._header(True), body, 11))
+    assert s.columns == {'DATA': 0, 'MATTINO': 1, 'POMERIGGIO': 3, 'SERA': 5, 'ORE': 7, 'PERMESSI': 8, 'FERIE': 9,
+                         'LUOGO': 10}
     assert day(s, '2026-03-02').intervals == [('09:00', '13:00'), ('14:00', '18:10')]
     for d in ('2026-03-03', '2026-03-04'):
         r = day(s, d)
@@ -57,9 +58,9 @@ def test_real_layout(tmp_path):
 
 def test_contract_and_old_layouts(tmp_path):
     contract = read_sheet(make_doc(tmp_path / 'p.docx', b._header(False), [
-        ['01/06/2026', '09:00', '13:00', '14:00', '18:00', '8', '', 'Remoto'],
-        ['', '', '', '', 'TOT', '8', '', ''],
-    ], 8))
+        ['01/06/2026', '09:00', '13:00', '14:00', '18:00', '8', '', '', 'Remoto'],
+        ['', '', '', '', 'TOT', '8', '', '', ''],
+    ], 9))
     assert 'SERA' not in contract.columns and contract.rows[0].luogo == 'Remoto' and contract.tot_ore_min == 480
 
     old_header = [Row([Cell('DATA'), Cell('MATTINA', span=2), Cell('POMERIGGIO', span=2), Cell('ORE'),

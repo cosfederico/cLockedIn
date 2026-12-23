@@ -183,10 +183,10 @@ def set_cell(conn, date, slot: str, text: str, schedule, now):
 def _upsert_day(conn, date, schedule, calendar, **changes):
     row = conn.execute('SELECT * FROM day WHERE date = ?', (date.isoformat(),)).fetchone()
     cur = dict(row) if row else {'kind': default_kind(date, schedule, calendar), 'permessi_min': 0, 'note': None,
-                                  'sick_but_worked': 0}
+                                  'sick_but_worked': 0, 'label': None}
     cur.update(changes)
     db.set_day(conn, date, cur['kind'], permessi_min=cur['permessi_min'], note=cur['note'],
-               sick_but_worked=bool(cur['sick_but_worked']))
+               sick_but_worked=bool(cur['sick_but_worked']), label=cur['label'])
 
 
 def set_note(conn, date, note: str | None, schedule, calendar):
@@ -204,10 +204,11 @@ def drop_autofill(conn, date) -> None:
 
 def set_absence(conn, first: dt.date, last: dt.date, kind: str, schedule: Schedule, calendar: Calendar, *,
                 minutes: int | None = None, interval: tuple[str, str] | None = None,
-                sick_but_worked: bool = False) -> list[dt.date]:
+                sick_but_worked: bool = False, label: str | None = None) -> list[dt.date]:
     """Mark scheduled days in [first, last]. Non-working days are skipped; public holidays inside a range of
     ferie/malattia stay festività. Partial permesso: `interval` (from, to) counts only its part inside each day's
-    contract schedule (e.g. 12:00-15:00 with lunch 13-14 = 2 h); or `minutes`. Returns the days changed."""
+    contract schedule (e.g. 12:00-15:00 with lunch 13-14 = 2 h); or `minutes`. `label`: what the documents
+    say on whole days off, instead of the kind's text. Returns the days changed."""
     if kind not in ABSENCES:
         raise EditError(f'unknown absence {kind!r}')
     leave = None
@@ -238,13 +239,16 @@ def set_absence(conn, first: dt.date, last: dt.date, kind: str, schedule: Schedu
                 elif kind == 'permesso' and minutes is not None:
                     if minutes > contract:
                         raise EditError(f'{d:%d/%m}: the permesso is longer than the working day')
-                    _upsert_day(conn, d, schedule, calendar, kind='workday', permessi_min=minutes)
+                    _upsert_day(conn, d, schedule, calendar, kind='workday', permessi_min=minutes, label=None)
                 elif kind == 'permesso':
-                    _upsert_day(conn, d, schedule, calendar, kind='permesso_full', permessi_min=contract)
+                    _upsert_day(conn, d, schedule, calendar, kind='permesso_full', permessi_min=contract,
+                                label=label)
                 elif kind == 'malattia' and sick_but_worked:
-                    _upsert_day(conn, d, schedule, calendar, kind='workday', sick_but_worked=1, permessi_min=0)
+                    _upsert_day(conn, d, schedule, calendar, kind='workday', sick_but_worked=1, permessi_min=0,
+                                label=None)
                 else:
-                    _upsert_day(conn, d, schedule, calendar, kind=kind, permessi_min=0, sick_but_worked=0)
+                    _upsert_day(conn, d, schedule, calendar, kind=kind, permessi_min=0, sick_but_worked=0,
+                                label=label)
                 if kind != 'permesso' or minutes is None:  # a whole day off: no autofilled hours on it
                     if not (kind == 'malattia' and sick_but_worked):
                         drop_autofill(conn, d)
@@ -295,8 +299,9 @@ def confirm_segment(conn, seg_id: int) -> None:
 
 
 def missing_days(conn, first: dt.date, last: dt.date, schedule: Schedule, calendar: Calendar,
-                 now: dt.date) -> list[dt.date]:
-    """Past working days in [first, last] with no times and no leave: what Autofill would fill."""
+                 now: dt.date, partial: bool = False) -> list[dt.date]:
+    """Past working days in [first, last] with no times and no leave: what Autofill would fill. partial: also days
+    with some times, where part of the contract schedule is still to fill."""
     last = min(last, now - dt.timedelta(days=1))
     rng = (first.isoformat(), last.isoformat())
     days = {r['date']: r for r in conn.execute('SELECT * FROM day WHERE date BETWEEN ? AND ?', rng)}
@@ -306,20 +311,50 @@ def missing_days(conn, first: dt.date, last: dt.date, schedule: Schedule, calend
     while d <= last:
         row = days.get(d.isoformat())
         kind = row['kind'] if row else default_kind(d, schedule, calendar)
-        if kind == 'workday' and not (row and row['permessi_min']) and d.isoformat() not in busy \
-                and schedule.contract(d):
+        if kind == 'workday' and not (row and row['permessi_min']) \
+                and (any(_to_fill(conn, d, schedule)) if partial else d.isoformat() not in busy and schedule.contract(d)):
             out.append(d)
         d += dt.timedelta(days=1)
     return out
 
 
+def _to_fill(conn, date: dt.date, schedule: Schedule) -> tuple[list, list]:
+    """What the contract schedule adds to a day without changing any recorded time: ends for open intervals
+    [(id, 'HH:MM')], and the contract intervals with no recorded time in them [('HH:MM', 'HH:MM')]."""
+    ds = day_segments(conn, date, schedule)
+    rows = sorted(ds.main + ds.evening, key=lambda r: r['start'])
+    contract = schedule_intervals(schedule.contract(date))
+    ends, recorded = [], []
+    for i, r in enumerate(rows):
+        if r['end'] is not None:
+            recorded.append(_closed(r))
+            continue
+        start = to_min(r['start'])
+        end = next((e for _, e in contract if e > start), None)  # clocked in at 9:30: until the lunch break
+        if end is None:  # clocked in after the schedule end: still running
+            continue
+        if i + 1 < len(rows):
+            end = min(end, to_min(rows[i + 1]['start']))
+        if end > start:
+            ends.append((r['id'], hhmm(end)))
+            recorded.append((start, end))
+    return ends, [(hhmm(s), hhmm(e)) for s, e in contract if not any(a < e and b > s for a, b in recorded)]
+
+
 def autofill(conn, days: list[dt.date], schedule: Schedule, now: dt.date) -> int:
-    """Fill the given days with their contract schedule (source 'autofill', so they stay recognisable)."""
+    """Complete the given days with their contract schedule (source 'autofill', so it stays recognisable). Recorded
+    times stay as they are; the new hours are where the day's others are (office, remote...)."""
     n = 0
     with db.origin(conn, 'autofill'), transaction(conn):
         for d in days:
             activity = _activity(conn, d)
-            for s, e in schedule.contract(d):
-                db.add_segment(conn, d, s, e, activity, 'autofill', now=now)
-                n += 1
+            chosen = conn.execute('SELECT place_source FROM segment WHERE date = ? AND activity = ? AND '
+                                  "status != 'rejected' ORDER BY start DESC LIMIT 1", (d.isoformat(), activity)).fetchone()
+            ends, times = _to_fill(conn, d, schedule)
+            for seg_id, end in ends:
+                _update(conn, seg_id, end=end)
+            for s, e in times:
+                db.add_segment(conn, d, s, e, activity, 'autofill', now=now,
+                               place_source=chosen and chosen['place_source'])
+            n += len(ends) + len(times)
     return n

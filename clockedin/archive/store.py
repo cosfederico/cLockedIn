@@ -44,10 +44,13 @@ def month_snapshot(conn, year: int, month: int, now: dt.date) -> dict:
         'overrides': _rows(conn, 'SELECT * FROM day_schedule_override WHERE date >= ? AND date < ? ORDER BY date',
                            rng),
     }
+    for r in data['days']:
+        if r['label'] is None:  # as before the column existed: older documents don't become out of date
+            del r['label']
     data['hash'] = hashlib.sha256(json.dumps(data, sort_keys=True).encode()).hexdigest()
     r = month_row(conn, year, month, now=now)
     data['totals'] = r and {'contratto': r.contratto, 'lavorate': r.lavorate, 'permessi': r.permessi,
-                            'extra': r.extra, 'netto': r.netto}
+                            'ferie': r.ferie, 'extra': r.extra, 'netto': r.netto}
     return data
 
 

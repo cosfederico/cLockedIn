@@ -149,3 +149,56 @@ def test_partial_leave_as_time_range(ctx):
         de.set_absence(conn, D, D, 'permesso', s, cal, interval=('19:00', '20:00'))
     with pytest.raises(de.EditError):
         de.set_absence(conn, D, D, 'ferie', s, cal, interval=('09:00', '10:00'))
+
+
+def test_autofill_completes_a_partial_day(ctx):
+    conn, s, cal = ctx
+    day = lambda n: dt.date(2026, 6, n)  # noqa: E731
+
+    def fill(d):
+        assert de.missing_days(conn, d, d, s, cal, NOW, partial=True) == [d]
+        de.autofill(conn, [d], s, NOW)
+        assert de.missing_days(conn, d, d, s, cal, NOW, partial=True) == []
+        return segs(conn, d)
+    db.add_segment(conn, D, '09:40', None, 'remote', 'manual', place_source='user')  # only clocked in
+    assert fill(D) == [('09:40', '13:00'), ('14:00', '18:00')]
+    assert {(r['activity'], r['place_source']) for r in conn.execute('SELECT * FROM segment')} == {('remote', 'user')}
+    db.add_segment(conn, day(11), '09:30', '12:45', 'office', 'manual')  # at lunch
+    assert fill(day(11)) == [('09:30', '12:45'), ('14:00', '18:00')]
+    db.add_segment(conn, day(12), '09:00', '13:10', 'office', 'manual')  # back from lunch
+    db.add_segment(conn, day(12), '13:40', None, 'office', 'manual')
+    assert fill(day(12)) == [('09:00', '13:10'), ('13:40', '18:00')]
+    db.add_segment(conn, day(15), '21:00', '22:00', 'phone_call', 'manual')  # only an evening call
+    assert fill(day(15)) == [('09:00', '13:00'), ('14:00', '18:00'), ('21:00', '22:00')]
+    db.add_segment(conn, day(16), '09:00', '13:00', 'office', 'manual')  # left early: the clock-out stays
+    db.add_segment(conn, day(16), '14:00', '16:30', 'office', 'manual')
+    assert de.missing_days(conn, day(16), day(16), s, cal, NOW, partial=True) == []
+    db.add_segment(conn, day(17), '09:00', '13:00', 'office', 'manual')  # the year's Autofill: only empty days
+    assert de.missing_days(conn, day(17), day(17), s, cal, NOW) == []
+
+
+def test_today_counts_once_complete(ctx):
+    from clockedin.docs.report import month_row
+    conn, s, cal = ctx
+    contract = lambda: month_row(conn, 2026, 6, now=D).contratto  # noqa: E731
+    before = contract()
+    de.set_arrival(conn, D, '09:00', s, D)
+    assert contract() == before
+    de.set_cell(conn, D, 'm_out', '13:10', s, D)  # at lunch
+    assert contract() == before
+    de.autofill(conn, [D], s, D)
+    r = month_row(conn, 2026, 6, now=D)
+    assert r.contratto == before + 480 and r.lavorate == 490 and r.to_date == D
+    de.clear_day(conn, D)
+    de.set_absence(conn, D, D, 'permesso', s, cal)
+    assert contract() == before + 480
+
+
+def test_absence_label(ctx):
+    conn, s, cal = ctx
+    label = lambda: conn.execute('SELECT label FROM day').fetchone()[0]  # noqa: E731
+    de.set_absence(conn, D, D, 'permesso', s, cal, label='ROL')
+    de.set_note(conn, D, 'x', s, cal)  # other edits keep it
+    assert label() == 'ROL'
+    de.set_absence(conn, D, D, 'permesso', s, cal, minutes=60)
+    assert label() is None
